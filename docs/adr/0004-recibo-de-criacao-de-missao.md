@@ -1,0 +1,9 @@
+# 0004. Reservar o pedido de missão antes de abrir a sessão tmux
+
+**Estado:** implementada. Registro retrospectivo de `backend/terminals.mjs:344-393`.
+
+**Contexto.** Se o celular manda criar uma missão duas vezes, a pessoa quer recuperar a mesma sessão, não iniciar duas execuções. Mas abrir um painel tmux e publicar seu registro são operações separadas; perder a confirmação não diz se o processo chegou a começar (`backend/terminals.mjs:182-193,366-384`; `tests/missions.test.mjs:26-37`).
+
+**Decisão.** O serviço serializa criações na fila de mutações do terminal e compara o `requestId` e o resumo SHA-256 dos dados da missão com os já registrados. Se ambos coincidem, devolve a sessão; se o ID coincide mas os dados mudaram, devolve `MISSION_REQUEST_CONFLICT`. Antes de lançar o executor no socket tmux privado, deriva o ID da sessão do `requestId` e cria o arquivo de configuração **sem sobrescrever**. Esse arquivo faz também o papel de recibo de tentativa. Só depois de confirmar o painel o serviço publica seu registro em `sessions.json`, por substituição do arquivo (`backend/terminals.mjs:154-158,182-193,203-222,344-384`; `backend/mission-runtime.mjs:51-53`).
+
+**Consequência.** Com o recibo presente mas sem a missão no registro, uma nova criação que chegue à reserva recebe `MISSION_LAUNCH_UNCERTAIN`: o serviço não dispara outra execução para tentar adivinhar o que aconteceu. O custo é que o pedido pode ficar sem confirmação; o recibo **não prova** que a missão executou exatamente uma vez (`backend/terminals.mjs:348-369,373-393`). O teste reconstrói o serviço depois de uma criação concluída e confirma uma só sessão para dois pedidos concorrentes; não interrompe a criação entre recibo e registro (`tests/missions.test.mjs:9-37`). A continuação tem outro contrato de deduplicação, descrito na [dívida de missões](../agents/divida-tecnica-e-riscos.md) (`backend/terminals.mjs:500-512`; `tests/missions.test.mjs:51-62`).
