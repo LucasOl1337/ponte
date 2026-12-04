@@ -2699,6 +2699,8 @@ let terminalTimer;
 let terminalGeneration = 0;
 let terminalText = null;
 let terminalClosingId = '';
+let aiSuggestBusy = false;
+let aiSuggestion = null;
 const terminalDrafts = new Map();
 function terminalVisible() { return currentPage === 'terminais' && !!token && !document.hidden && !nativePaused; }
 function terminalControls() {
@@ -2710,8 +2712,9 @@ function terminalControls() {
   $('#terminal-pause').disabled = !terminalId;
   $('#terminal-pause').setAttribute('aria-pressed',String(terminalPaused));
   $('#terminal-pause').textContent = terminalPaused ? t('Retomar leitura') : t('Pausar leitura');
-  $$('#terminal-send,#terminal-paste,#terminal-clear,#terminal-input,#terminal-close,#terminal-size').forEach(element => { element.disabled = !ready; });
-  if (mission) $$('#terminal-paste,#terminal-input,#terminal-size').forEach(element => { element.disabled = true; });
+  $$('#terminal-send,#terminal-paste,#terminal-clear,#terminal-input,#terminal-close,#terminal-size,#terminal-ai-toggle,#terminal-ai-intent,#terminal-ai-ask,#terminal-ai-confirm,#terminal-ai-insert').forEach(element => { element.disabled = !ready; });
+  if (mission) $$('#terminal-paste,#terminal-input,#terminal-size,#terminal-ai-toggle,#terminal-ai-intent,#terminal-ai-ask,#terminal-ai-confirm,#terminal-ai-insert').forEach(element => { element.disabled = true; });
+  if (aiSuggestBusy) $$('#terminal-ai-ask,#terminal-ai-confirm,#terminal-ai-insert').forEach(element => { element.disabled = true; });
   $('#terminal-send').textContent = t(mission ? 'Continuar no Dev' : 'Enviar');
   $('#terminal-close').disabled = !ready || mission?.status === 'ended';
   keyBarEnable('term', ready && !mission);
@@ -3284,6 +3287,162 @@ $('#cmd-history').addEventListener('click', event => {
   try { box.setSelectionRange(cmd.length, cmd.length); } catch {}
 });
 renderCmdHistory();
+
+// Optional AI command suggestion: called only on explicit user request,
+// displays proposed command + explanation + risk level, and NEVER runs
+// automatically — the user must explicitly confirm or insert.
+function aiRiskLabel(level) {
+  if (level === 'high') return t('Risco alto');
+  if (level === 'medium') return t('Risco médio');
+  return t('Risco baixo');
+}
+function setAiStatus(value, isError) {
+  const el = $('#terminal-ai-status');
+  if (!el) return;
+  if (!value) {
+    el.hidden = true;
+    el.classList.remove('error');
+    el.removeAttribute('data-api-code');
+    el.removeAttribute('data-api-parameters');
+    el.textContent = '';
+    return;
+  }
+  i18n.write(el, value);
+  el.classList.toggle('error', !!isError);
+  el.hidden = false;
+}
+function renderAiSuggestion() {
+  const card = $('#terminal-ai-card');
+  if (!card) return;
+  if (!aiSuggestion || !aiSuggestion.command) {
+    card.hidden = true;
+    return;
+  }
+  const risk = aiSuggestion.risk_level === 'high' || aiSuggestion.risk_level === 'medium' ? aiSuggestion.risk_level : 'low';
+  const riskEl = $('#terminal-ai-risk');
+  if (riskEl) {
+    riskEl.setAttribute('data-risk', risk);
+    riskEl.textContent = aiRiskLabel(risk);
+  }
+  const cmdEl = $('#terminal-ai-command');
+  if (cmdEl) cmdEl.textContent = aiSuggestion.command;
+  const expEl = $('#terminal-ai-explanation');
+  if (expEl) expEl.textContent = aiSuggestion.explanation || '';
+  card.hidden = false;
+}
+function clearAiSuggestion() {
+  aiSuggestion = null;
+  renderAiSuggestion();
+}
+async function requestAiSuggestion() {
+  const intentInput = $('#terminal-ai-intent');
+  if (!intentInput || aiSuggestBusy) return;
+  const intent = intentInput.value.trim();
+  if (!intent) {
+    setAiStatus(t('Descreva o que você quer fazer primeiro.'), true);
+    intentInput.focus();
+    return;
+  }
+  aiSuggestBusy = true;
+  clearAiSuggestion();
+  setAiStatus(t('Consultando IA…'), false);
+  terminalControls();
+  try {
+    const result = await api('/ai/suggest-command', {
+      method: 'POST',
+      responseJson: true,
+      home: true,
+      timeout: 25000,
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ intent, lang: i18n.language }),
+    });
+    if (result && result.ok && typeof result.command === 'string' && result.command.trim()) {
+      // Q14 invariant: always require explicit confirmation; never auto-execute.
+      aiSuggestion = {
+        command: result.command.trim(),
+        explanation: typeof result.explanation === 'string' ? result.explanation.trim() : '',
+        risk_level: result.risk_level === 'high' || result.risk_level === 'medium' ? result.risk_level : 'low',
+        requires_confirmation: true,
+      };
+      setAiStatus('', false);
+      renderAiSuggestion();
+    } else {
+      clearAiSuggestion();
+      setAiStatus({ errorCode: (result && result.errorCode) || 'AI_UNAVAILABLE', message: (result && result.error) || i18n.apiMessage('AI_UNAVAILABLE') }, true);
+    }
+  } catch (error) {
+    clearAiSuggestion();
+    setAiStatus(error && error.errorCode ? error : { errorCode: 'AI_UNAVAILABLE', message: i18n.apiMessage('AI_UNAVAILABLE') }, true);
+  } finally {
+    aiSuggestBusy = false;
+    terminalControls();
+  }
+}
+async function confirmAiSuggestion() {
+  if (!aiSuggestion || !aiSuggestion.command || !terminalId || terminalBusy || aiSuggestBusy) return;
+  const id = terminalId;
+  const command = aiSuggestion.command;
+  const result = await terminalMutation(`/terminals/${encodeURIComponent(id)}/input`, { text: command, enter: true });
+  if (result) {
+    rememberCommand(command);
+    clearAiSuggestion();
+    setAiStatus('', false);
+    const intentInput = $('#terminal-ai-intent');
+    if (intentInput) intentInput.value = '';
+    updateTerminalNavigation();
+  } else if (result === null && connected) {
+    toast(t('O comando não entrou. Tente de novo.'), true);
+  }
+}
+if ($('#terminal-ai-toggle')) {
+  $('#terminal-ai-toggle').addEventListener('click', () => {
+    const panel = $('#terminal-ai-panel');
+    if (!panel) return;
+    const opening = panel.hidden;
+    panel.hidden = !opening;
+    $('#terminal-ai-toggle').setAttribute('aria-expanded', String(opening));
+    if (opening) {
+      const input = $('#terminal-ai-intent');
+      if (input) input.focus();
+    } else {
+      clearAiSuggestion();
+      setAiStatus('', false);
+    }
+  });
+}
+if ($('#terminal-ai-ask')) {
+  $('#terminal-ai-ask').addEventListener('click', requestAiSuggestion);
+}
+if ($('#terminal-ai-intent')) {
+  $('#terminal-ai-intent').addEventListener('keydown', event => {
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      requestAiSuggestion();
+    }
+  });
+}
+if ($('#terminal-ai-insert')) {
+  $('#terminal-ai-insert').addEventListener('click', () => {
+    if (!aiSuggestion || !aiSuggestion.command) return;
+    const box = $('#terminal-input');
+    if (box) {
+      box.value = aiSuggestion.command;
+      growComposer();
+      box.focus();
+    }
+    clearAiSuggestion();
+    setAiStatus(t('Comando inserido no campo. Revise antes de enviar.'), false);
+  });
+}
+if ($('#terminal-ai-confirm')) {
+  $('#terminal-ai-confirm').addEventListener('click', confirmAiSuggestion);
+}
+if ($('#terminal-ai-cancel')) {
+  $('#terminal-ai-cancel').addEventListener('click', () => {
+    clearAiSuggestion();
+    setAiStatus(t('Sugestão descartada.'), false);
+  });
+}
 
 // Screen typing bar. The keyboard button opens a thin bar and focuses its
 // field inside the same tap (the only way Android shows the soft keyboard).
@@ -3951,7 +4110,31 @@ $('#image-list').addEventListener('click', async event => {
 window.addEventListener('ponte-native-shared', receiveSharedImages);
 receiveSharedImages();
 
-$('#connection-open').addEventListener('click', () => { $('#connection-dialog').showModal(); });
+let vitrineData = null;
+let vitrineLoadedLang = '';
+function renderVitrine() {
+  if (!window.PonteVitrine || typeof window.PonteVitrine.render !== 'function') return;
+  const opts = {
+    lang: i18n.language,
+    projects: vitrineData && vitrineData.lang === i18n.language ? vitrineData.projects : null,
+    supportUrl: vitrineData ? vitrineData.supportUrl : null,
+  };
+  window.PonteVitrine.render($('#vitrine-list'), $('#vitrine-support'), opts);
+}
+async function loadVitrineOnDemand() {
+  renderVitrine();
+  if (!token || vitrineLoadedLang === i18n.language) return;
+  const requestedLang = i18n.language;
+  try {
+    const data = await api('/vitrine', { responseJson: true, home: true });
+    if (data && typeof data === 'object') {
+      vitrineData = { projects: data.projects, supportUrl: data.supportUrl || null, lang: requestedLang };
+      vitrineLoadedLang = requestedLang;
+      renderVitrine();
+    }
+  } catch {}
+}
+$('#connection-open').addEventListener('click', () => { $('#connection-dialog').showModal(); loadVitrineOnDemand(); });
 $('#connection-close').addEventListener('click', () => { $('#connection-dialog').close(); });
 $('#connection-dialog').addEventListener('click', event => {
   const rect = event.currentTarget.getBoundingClientRect();
@@ -4023,6 +4206,8 @@ document.addEventListener('ponte-language-change', () => {
     $('#viewer-monitor-name').textContent = t('Monitor do PC');
   }
   terminalSessionOptions();
+  renderAiSuggestion();
+  renderVitrine();
   if (!token) $('#dialog-status').textContent = t('Não conectado');
   let liveMessage = typeof screenStatusMessage === 'string' ? t(screenStatusMessage) : screenStatusMessage;
   if (screenMode === 'reconnecting' && liveSession?.retryDelay) liveMessage = t('{message} Tentando novamente em {seconds}s.',{message:t(liveSession.error?.message || 'Conexão interrompida.'),seconds:liveSession.retryDelay/1000});

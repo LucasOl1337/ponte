@@ -1497,6 +1497,169 @@ def rd_open(args):
     print(f"Remote desktop opening for {label} (profile {profile}). Ctrl+X switches the keyboard and mouse between this PC and {label} (reserved here, no cut); settings under the gear.")
 
 
+DEFAULT_AI_URL = 'https://ia.symbiose.si/v1/ponte/suggest-command'
+VALID_RISK_LEVELS = {'low', 'medium', 'high'}
+
+
+def ponte_version():
+    try:
+        return str(json.loads((ROOT / 'package.json').read_text()).get('version') or 'dev')
+    except (OSError, ValueError):
+        return 'dev'
+
+
+def resolve_ai_url(env=None):
+    from urllib.parse import urlsplit
+    source = os.environ if env is None else env
+    raw = (source.get('PONTE_AI_URL') or '').strip()
+    candidate = raw or DEFAULT_AI_URL
+    if len(candidate) > 512 or any(ord(ch) < 33 or ord(ch) == 127 for ch in candidate):
+        raise ValueError('PONTE_AI_URL must be a valid HTTPS URL (or HTTP loopback for testing).')
+    parsed = urlsplit(candidate)
+    host = (parsed.hostname or '').lower()
+    is_https = parsed.scheme == 'https'
+    is_loopback = parsed.scheme == 'http' and host in ('127.0.0.1', 'localhost', '::1')
+    if (not is_https and not is_loopback) or not host or parsed.username or parsed.password:
+        raise ValueError('PONTE_AI_URL must use HTTPS (or HTTP loopback for testing) without credentials.')
+    return candidate
+
+
+def detect_cli_os():
+    if sys.platform.startswith('linux'):
+        return 'linux'
+    if sys.platform == 'darwin':
+        return 'macos'
+    if sys.platform in ('win32', 'cygwin'):
+        return 'windows'
+    return 'linux'
+
+
+def detect_cli_shell(env=None):
+    source = os.environ if env is None else env
+    raw = (source.get('SHELL') or '').strip()
+    base = Path(raw).name.lower() if raw else ''
+    return base if re.fullmatch(r'[a-z0-9._-]{1,24}', base) else 'bash'
+
+
+def validate_suggestion_payload(payload):
+    if not isinstance(payload, dict):
+        return None
+    command = payload.get('command').strip() if isinstance(payload.get('command'), str) else ''
+    explanation = payload.get('explanation').strip() if isinstance(payload.get('explanation'), str) else ''
+    risk = payload.get('risk_level').strip().lower() if isinstance(payload.get('risk_level'), str) else ''
+    if not command or len(command) > 2000 or re.search(r'[\x00-\x08\x0b-\x1f\x7f]', command):
+        return None
+    if not explanation or len(explanation) > 2000 or re.search(r'[\x00-\x08\x0b-\x1f\x7f]', explanation):
+        return None
+    if risk not in VALID_RISK_LEVELS:
+        return None
+    return {
+        'command': command,
+        'explanation': explanation,
+        'risk_level': risk,
+        'requires_confirmation': True,
+    }
+
+
+def suggest_main(argv):
+    import urllib.error
+    import urllib.request
+    parser = argparse.ArgumentParser(
+        prog='ponte suggest',
+        description='Suggest a terminal command from natural language via the Ponte AI Gateway. Never runs without explicit confirmation.',
+    )
+    parser.add_argument('intent', nargs='+', help='Describe what you want to do in natural language.')
+    parser.add_argument('--lang', choices=['en', 'pt'], help='Response language (default from LANG or en).')
+    parser.add_argument('--shell', help='Target shell (default from $SHELL or bash).')
+    parser.add_argument('--json', action='store_true', help='Print the validated JSON suggestion without running anything.')
+    parser.add_argument('--no-exec', action='store_true', help='Only print the suggestion; never prompt or execute.')
+    args = parser.parse_args(argv)
+    intent = ' '.join(args.intent).strip()
+    if not intent or len(intent) > 500 or re.search(r'[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]', intent):
+        raise ValueError('Describe what you want to do in 1 to 500 plain characters.')
+    lang = args.lang or ('pt' if os.environ.get('LANG', '').lower().startswith('pt') else 'en')
+    shell = (args.shell or detect_cli_shell()).strip().lower()
+    if not re.fullmatch(r'[a-z0-9._-]{1,32}', shell):
+        shell = 'bash'
+    url = resolve_ai_url()
+    payload = json.dumps({
+        'lang': lang,
+        'os': detect_cli_os(),
+        'shell': shell,
+        'intent': intent,
+    }).encode('utf-8')
+    request = urllib.request.Request(
+        url,
+        data=payload,
+        method='POST',
+        headers={
+            'Content-Type': 'application/json',
+            'X-App-Version': ponte_version(),
+            'X-App-Lang': lang,
+        },
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=20) as response:
+            raw_body = json.loads(response.read(65536).decode('utf-8'))
+    except urllib.error.HTTPError as error:
+        if error.code == 429:
+            msg = (
+                'Cota diária de sugestões de IA atingida. Tente novamente amanhã.'
+                if lang == 'pt' else
+                'Daily AI suggestion limit reached. Try again tomorrow.'
+            )
+            raise ValueError(msg) from None
+        msg = (
+            f'Sugestão de comando por IA indisponível (HTTP {error.code}).'
+            if lang == 'pt' else
+            f'AI command suggestion is currently unavailable (HTTP {error.code}).'
+        )
+        raise ValueError(msg) from None
+    except (urllib.error.URLError, TimeoutError, OSError, ValueError):
+        msg = (
+            'Sugestão de comando por IA indisponível (sem conexão ou gateway inacessível).'
+            if lang == 'pt' else
+            'AI command suggestion is currently unavailable (offline or gateway unreachable).'
+        )
+        raise ValueError(msg) from None
+    suggestion = validate_suggestion_payload(raw_body)
+    if not suggestion:
+        msg = (
+            'Resposta inválida do gateway de IA; nenhum comando foi sugerido ou executado.'
+            if lang == 'pt' else
+            'Invalid response from AI gateway; no command was suggested or executed.'
+        )
+        raise ValueError(msg)
+    if args.json:
+        print(json.dumps(suggestion, ensure_ascii=False, indent=2))
+        return
+    if lang == 'pt':
+        print(f"Comando:    {suggestion['command']}")
+        print(f"Explicação: {suggestion['explanation']}")
+        print(f"Risco:      {suggestion['risk_level']}")
+    else:
+        print(f"Command:     {suggestion['command']}")
+        print(f"Explanation: {suggestion['explanation']}")
+        print(f"Risk:        {suggestion['risk_level']}")
+    if args.no_exec or not sys.stdin.isatty():
+        print(
+            'Modo não-interativo: nada foi executado.'
+            if lang == 'pt' else
+            'Non-interactive mode: nothing was executed.'
+        )
+        return
+    prompt = 'Executar este comando? [y/N] ' if lang == 'pt' else 'Run this command? [y/N] '
+    try:
+        answer = input(prompt).strip().lower()
+    except (EOFError, KeyboardInterrupt):
+        print()
+        answer = ''
+    if answer in ('y', 'yes'):
+        result = subprocess.run(suggestion['command'], shell=True)
+        raise SystemExit(result.returncode)
+    print('Cancelado. Nada foi executado.' if lang == 'pt' else 'Canceled. Nothing was executed.')
+
+
 def ctl_main(argv):
     """Replace Python with the HTTP client, keeping signals and exit codes."""
     node = os.environ.get('PONTE_NODE', 'node')
@@ -1537,7 +1700,10 @@ def main():
     if sys.argv[1:2] == ['rd']:
         rd_main(sys.argv[2:])
         return
-    parser = argparse.ArgumentParser(description=__doc__, epilog='Desktop app: ./ponte desktop (control Android from this PC). Agent control: ./ponte ctl help. Offline discovery: ./ponte ctl schema or ./ponte desktop schema. Remote desktop: ./ponte rd [device]. Other groups: ./ponte devices --help, ./ponte pc --help, ./ponte phone --help, ./ponte mesh --help and ./ponte fleet --help.')
+    if sys.argv[1:2] == ['suggest']:
+        suggest_main(sys.argv[2:])
+        return
+    parser = argparse.ArgumentParser(description=__doc__, epilog='Desktop app: ./ponte desktop (control Android from this PC). Agent control: ./ponte ctl help. Offline discovery: ./ponte ctl schema or ./ponte desktop schema. Remote desktop: ./ponte rd [device]. AI command suggestion: ./ponte suggest "<intent>". Other groups: ./ponte devices --help, ./ponte pc --help, ./ponte phone --help, ./ponte mesh --help and ./ponte fleet --help.')
     parser.add_argument('command', choices=['setup', 'install', 'uninstall', 'start', 'stop', 'restart', 'status', 'logs', 'doctor', 'renew-cert', 'pair', 'serve', 'android-config'])
     parser.add_argument('--local-only', action='store_true', help='Set up HTTP loopback only, without Tailscale or TLS.')
     parser.add_argument('--tailscale-ip', help='Explicit canonical Tailscale IPv4 instead of automatic detection.')

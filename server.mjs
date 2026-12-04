@@ -27,6 +27,8 @@ import { createRemoteDesktop } from './backend/rd.mjs';
 import { createFleet } from './backend/fleet.mjs';
 import { createDevices } from './backend/devices.mjs';
 import { createWindowsTargets } from './backend/windows.mjs';
+import { getVitrine } from './backend/vitrine.mjs';
+import { createAiSuggester } from './backend/ai-suggest.mjs';
 export { isTailscaleIpv4Bind } from './backend/config.mjs';
 
 const projectRoot = path.dirname(fileURLToPath(import.meta.url));
@@ -217,6 +219,7 @@ export async function createApp(options = {}) {
   const agentEvents = options.agentEvents || createAgentEvents({ list: () => agents.list() });
   const transcriptEvents = createTranscriptEvents({ read: (id,query) => limits.only('agents',2,() => agents.transcript(id,query)) });
   const transcriber = options.transcriber || createTranscriber(initialized.dataDir, { env });
+  const aiSuggest = options.aiSuggest || createAiSuggester({ env, version: uiVersion, fetchImpl: options.aiFetch });
   const tailnetIdentity = options.tailnetIdentity || createTailscaleIdentity({ env, selfAddress: settings?.nativeTls?.host || env.OMARCHY_REMOTE_NATIVE_BIND });
   // Other nodes pin this CA (or the self-signed leaf when there is no CA).
   const caPem = options.caPem || (settings?.nativeTls?.caFile ? await readFile(settings.nativeTls.caFile, 'utf8') : nativeTls?.cert ? String(nativeTls.cert) : null);
@@ -508,6 +511,22 @@ export async function createApp(options = {}) {
         url.searchParams.delete('node');
         await mesh.relay(req, res, nodes[0], url.pathname + url.search, { transform: pathname === '/api/state' && req.method === 'GET' ? relayedState : undefined });
         return;
+      }
+      if (pathname === '/api/vitrine' && req.method === 'GET') {
+        json(res, 200, getVitrine({ env, locale })); return;
+      }
+      if (pathname === '/api/ai/suggest-command' && req.method === 'POST') {
+        await limits.only('ai-suggest', 2, async () => {
+          const value = await limits.only('body', 8, () => readJson(req, 4096));
+          if (!value || typeof value !== 'object' || Array.isArray(value)) throw new ApiError(400, 'AI_INVALID_INTENT');
+          const result = await aiSuggest.suggest({
+            intent: value.intent,
+            lang: typeof value.lang === 'string' && value.lang.trim() ? value.lang : locale,
+            os: value.os,
+            shell: value.shell,
+          });
+          json(res, result.ok ? 200 : (result.status || 503), result);
+        }); return;
       }
       if (pathname === '/api/state' && req.method === 'GET') {
         const state = await limits.only('state', 2, () => desktop.getState({ locale }));
