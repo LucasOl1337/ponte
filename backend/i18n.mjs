@@ -574,6 +574,18 @@ export const messages = {
   "WOL_INSTRUCTIONS": {
     "en": "Enable Wake-on-LAN in UEFI/BIOS (Power On By PCI-E) and Linux with sudo ethtool -s {interface} wol g. Wake with Magic Packet to {mac} on UDP port 9.",
     "pt": "Habilite Wake-on-LAN na BIOS/UEFI (Power On By PCI-E) e no Linux com sudo ethtool -s {interface} wol g. Acorde com Magic Packet para {mac} na porta UDP 9."
+  },
+  "AI_INVALID_INTENT": {
+    "en": "Describe what you want to do in 1 to 500 plain characters.",
+    "pt": "Descreva o que você quer fazer em 1 a 500 caracteres de texto simples."
+  },
+  "AI_QUOTA_EXCEEDED": {
+    "en": "Daily AI suggestion limit reached. Try again tomorrow or type your command directly.",
+    "pt": "Cota diária de sugestões de IA atingida. Tente novamente amanhã ou digite o comando diretamente."
+  },
+  "AI_UNAVAILABLE": {
+    "en": "AI command suggestion is currently unavailable (offline or gateway unreachable). Your terminal still works normally.",
+    "pt": "Sugestão de comando por IA indisponível no momento (sem conexão ou gateway inacessível). Seu terminal continua funcionando normalmente."
   }
 };
 
