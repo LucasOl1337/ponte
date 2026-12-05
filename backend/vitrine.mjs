@@ -4,7 +4,7 @@ const RAW_PROJECTS = [
   {
     id: 'foco',
     name: 'Foco',
-    baseUrl: 'https://lucasol1337.github.io/foco/',
+    baseUrl: 'https://foco.symbiose.si/',
     description: {
       en: 'Terminal music player with adaptive taste weights and sprint timer.',
       pt: 'Player de música no terminal com pesos de gosto e cronômetro de sprints.',
@@ -13,7 +13,7 @@ const RAW_PROJECTS = [
   {
     id: 'ramdog',
     name: 'RamDog',
-    baseUrl: 'https://lucasol1337.github.io/RamDog/',
+    baseUrl: 'https://ramdog.symbiose.si/',
     description: {
       en: 'Watch RAM usage and spot heavy processes quickly.',
       pt: 'Monitore o uso de RAM e identifique processos pesados rapidamente.',
@@ -22,7 +22,7 @@ const RAW_PROJECTS = [
   {
     id: 'sussurro',
     name: 'Sussurro',
-    baseUrl: 'https://lucasol1337.github.io/sussurro/',
+    baseUrl: 'https://sussurro.symbiose.si/',
     description: {
       en: 'Local voice dictation for Linux desktops.',
       pt: 'Ditado por voz local para desktops Linux.',
