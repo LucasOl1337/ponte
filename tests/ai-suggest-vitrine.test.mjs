@@ -40,12 +40,12 @@ async function startMockGateway(handler) {
   };
 }
 
-test('Vitrine lists all free projects with ?ref=ponte and keeps supportUrl hidden by default', () => {
+test('Vitrine lists all free projects with ?ref=ponte and defaults supportUrl to official Asaas link', () => {
   assert.equal(VITRINE_REF, 'ponte');
   const vitrineEn = getVitrine({ env: {}, locale: 'en' });
   const vitrinePt = getVitrine({ env: {}, locale: 'pt' });
   assert.equal(vitrineEn.ref, 'ponte');
-  assert.equal(vitrineEn.supportUrl, null, 'PONTE_SUPPORT_URL is hidden when unset');
+  assert.equal(vitrineEn.supportUrl, 'https://ia.symbiose.si/support?ref=ponte', 'default support URL with ?ref=ponte');
   assert.equal(vitrineEn.projects.length, 6);
   const expectedIds = ['foco', 'ramdog', 'sussurro', 'lucas-ol', 'benchmark', 'arrow'];
   assert.deepEqual(vitrineEn.projects.map(p => p.id), expectedIds);
@@ -314,13 +314,14 @@ test('Frontend UI never auto-executes AI suggestions, requires explicit confirm,
   // Q11 zero-tracking invariant: no AI or Vitrine calls happen on boot!
   assert.equal(calls.filter(c => c.url.includes('/ai/') || c.url.includes('/vitrine')).length, 0, 'zero AI/vitrine calls on boot');
 
-  // Opening connection dialog loads Vitrine projects (?ref=ponte) and keeps Support hidden by default
+  // Opening connection dialog loads Vitrine projects (?ref=ponte) and renders default support URL
   document.querySelector('#connection-open').click();
   await flush();
   const links = document.querySelector('#vitrine-list').querySelectorAll('a');
   assert.equal(links.length, 6);
   assert.ok(links.every(a => a.getAttribute('href').includes('?ref=ponte')));
-  assert.equal(document.querySelector('#vitrine-support').hidden, true, 'support link hidden by default');
+  assert.equal(document.querySelector('#vitrine-support').hidden, false, 'default support link visible');
+  assert.equal(document.querySelector('#vitrine-support').getAttribute('href'), 'https://ia.symbiose.si/support?ref=ponte');
 
   // Conditional supportUrl: when provided as https://, becomes visible; non-https stays hidden
   window.PonteVitrine.render(

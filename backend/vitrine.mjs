@@ -72,14 +72,18 @@ export const VITRINE_PROJECTS = Object.freeze(
   })),
 );
 
+export const DEFAULT_SUPPORT_URL = 'https://ia.symbiose.si/support';
+
 /**
- * Validates optional PONTE_SUPPORT_URL.
- * Only accepts clean https:// URLs without embedded credentials or control characters.
- * Returns null when unset or invalid so the Support link stays hidden by default.
+ * Resolves the voluntary support URL (defaults to ia.symbiose.si/support?ref=ponte).
+ * Can be overridden with a valid https:// URL via PONTE_SUPPORT_URL or hidden with "" / "off".
  */
 export function resolveSupportUrl(env = process.env) {
-  const raw = typeof env?.PONTE_SUPPORT_URL === 'string' ? env.PONTE_SUPPORT_URL.trim() : '';
-  if (!raw || raw.length > 512 || /[\u0000-\u001f\u007f\s]/.test(raw)) return null;
+  const hasOverride = env != null && Object.prototype.hasOwnProperty.call(env, 'PONTE_SUPPORT_URL') && env.PONTE_SUPPORT_URL !== undefined;
+  const raw = hasOverride
+    ? (typeof env.PONTE_SUPPORT_URL === 'string' ? env.PONTE_SUPPORT_URL.trim() : '')
+    : DEFAULT_SUPPORT_URL;
+  if (!raw || /^(off|none|0)$/i.test(raw) || raw.length > 512 || /[\u0000-\u001f\u007f\s]/.test(raw)) return null;
   let parsed;
   try {
     parsed = new URL(raw);
