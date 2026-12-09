@@ -32,14 +32,14 @@
     -webkit-mask-image:radial-gradient(ellipse 75% 70% at 50% 28%,#000 25%,transparent 100%);
     mask-image:radial-gradient(ellipse 75% 70% at 50% 28%,#000 25%,transparent 100%)}
   img,video{max-width:100%;display:block}
-  a{color:var(--accent);text-decoration:underline;text-decoration-color:color-mix(in srgb,var(--accent) 24%,transparent);text-underline-offset:.18em;transition:text-decoration-color .14s var(--ease),color .14s var(--ease)}
-  a:hover{text-decoration-color:var(--accent)}
+  a{color:var(--link,var(--accent));text-decoration:underline;text-decoration-color:color-mix(in srgb,var(--link,var(--accent)) 28%,transparent);text-underline-offset:.18em;transition:text-decoration-color .14s var(--ease),color .14s var(--ease)}
+  a:hover{text-decoration-color:var(--link,var(--accent))}
   ::selection{background:color-mix(in srgb,var(--accent) 24%,transparent)}
   :focus-visible{outline:1px solid var(--accent);outline-offset:.18rem}
   h1,h2,h3{font-weight:400;margin:0}
   h1,h2{font-style:italic;line-height:.96;letter-spacing:-.04em;text-wrap:balance}
   h1{font-size:clamp(2.15rem,3.6vw,2.75rem);line-height:1.02;letter-spacing:-.015em}
-  h1 em,h1 span:not(.ln),h2 em{color:var(--accent)}
+  h1 em,h1 span:not(.ln),h2 em{color:var(--accent-text,var(--accent))}
   h2{font-size:clamp(2rem,4vw,2.75rem);margin-bottom:1rem}
   h3{font-style:italic;font-size:1.45rem;line-height:1.1;letter-spacing:-.02em}
   p{margin:0 0 1rem}
@@ -54,7 +54,7 @@
   .shell{width:var(--shell);margin-inline:auto}
   .label,.btn,.nav-links a,.strip-tag,footer,.dock-tab,.frame-bar,.frame-cap,.num-lab,.tag{font:400 .78rem/1.3 var(--label);letter-spacing:.12em;text-transform:uppercase}
   .label{color:var(--muted);margin:0 0 .9rem;display:block}
-  .label b{font-weight:400;color:var(--accent)}
+  .label b{font-weight:400;color:var(--accent-text,var(--accent))}
 
   /* anúncio */
   .strip{text-align:center;font-style:italic;font-size:1.15rem;line-height:1.3;padding:.45rem 1rem;background:color-mix(in srgb,var(--panel) 90%,var(--text) 4%);border-bottom:1px solid var(--line);text-wrap:balance}
@@ -73,7 +73,7 @@
   .nav .seg{display:inline-flex}
   .nav .seg button+button{border-left:0}
   .nav .seg button{color:var(--muted)}
-  .nav .seg button.active{color:var(--accent);border-color:color-mix(in srgb,var(--accent) 45%,transparent)}
+  .nav .seg button.active{color:var(--accent-text,var(--accent));border-color:color-mix(in srgb,var(--accent) 45%,transparent)}
   .nav .seg button.active+button{border-left:1px solid var(--line)}
 
   /* botões-colchete */
@@ -81,8 +81,8 @@
   .btn::before{content:"[";opacity:.55}
   .btn::after{content:"]";opacity:.55}
   .btn:hover{border-color:color-mix(in srgb,var(--accent) 42%,transparent);background:color-mix(in srgb,var(--text) 4%,transparent);color:var(--text)}
-  .btn.is-primary{color:var(--accent);border-color:color-mix(in srgb,var(--accent) 50%,transparent);background:color-mix(in srgb,var(--accent) 7%,transparent)}
-  .btn.is-primary:hover{background:color-mix(in srgb,var(--accent) 14%,transparent);color:var(--accent);border-color:var(--accent)}
+  .btn.is-primary{color:var(--accent-text,var(--accent));border-color:color-mix(in srgb,var(--accent) 50%,transparent);background:color-mix(in srgb,var(--accent) 7%,transparent)}
+  .btn.is-primary:hover{background:color-mix(in srgb,var(--accent) 14%,transparent);color:var(--accent-text,var(--accent));border-color:var(--accent)}
   .actions{display:flex;flex-wrap:wrap;gap:.7rem;justify-content:center}
 
   /* hero */
@@ -131,8 +131,9 @@
   .chapter .small{font-size:1rem;color:var(--muted)}
   .chapter ul{padding:0;margin:0 0 1.2rem;list-style:none}
   .chapter li{font-size:1.08rem;line-height:1.5;padding:.45rem 0 .45rem 1.6rem;position:relative;border-top:1px solid var(--line)}
-  .chapter li::before{content:"→";position:absolute;left:0;font-family:var(--label);color:var(--accent);font-size:.8rem;top:.7rem}
+  .chapter li::before{content:"→";position:absolute;left:0;font-family:var(--label);color:var(--accent-text,var(--accent));font-size:.8rem;top:.7rem}
   .chapter li:last-child{border-bottom:1px solid var(--line)}
+  .chapter li b{font-weight:400;font-style:italic}
   .chapter .btn{margin-top:.4rem}
   .chapter-fig{display:none;margin:0 0 1.4rem}
   .js .story .chapter{opacity:.42}
@@ -143,7 +144,7 @@
   .center p{font-size:1.22rem;line-height:1.55;text-wrap:balance}
   .cards{display:grid;grid-template-columns:repeat(3,1fr);gap:clamp(2rem,5vh,3rem) clamp(1.25rem,3vw,2.5rem);margin:0 0 6.5rem;padding:0}
   .card{list-style:none;text-align:center;padding:1.6rem 1.2rem 1.4rem;border:1px solid var(--line);background:color-mix(in srgb,var(--panel) 70%,transparent)}
-  .card .num{display:block;font:400 .78rem/1 var(--label);letter-spacing:.14em;color:var(--accent);margin-bottom:1rem}
+  .card .num{display:block;font:400 .78rem/1 var(--label);letter-spacing:.14em;color:var(--accent-text,var(--accent));margin-bottom:1rem}
   .card h3{margin-bottom:.6rem}
   .card p{margin:0;color:color-mix(in srgb,var(--text) 80%,transparent);font-size:1.02rem;line-height:1.5;text-wrap:balance}
   .block{margin:0 0 6.5rem;padding-top:2.25rem}
@@ -153,7 +154,7 @@
   .nums{display:grid;grid-template-columns:repeat(auto-fit,minmax(13rem,1fr));border:1px solid var(--line);background:color-mix(in srgb,var(--panel) 70%,transparent)}
   .nums>div{padding:1.4rem 1.3rem;border-right:1px solid var(--line)}
   .nums>div:last-child{border-right:0}
-  .nums b{display:block;font:italic 400 2.6rem/1 var(--serif);letter-spacing:-.04em;color:var(--accent);margin-bottom:.5rem}
+  .nums b{display:block;font:italic 400 2.6rem/1 var(--serif);letter-spacing:-.04em;color:var(--accent-text,var(--accent));margin-bottom:.5rem}
   .nums span{display:block;font:400 .72rem/1.4 var(--label);letter-spacing:.1em;text-transform:uppercase;color:var(--muted);margin-bottom:.5rem}
   .nums p{margin:0;font-size:.98rem;line-height:1.45;color:color-mix(in srgb,var(--text) 82%,transparent)}
 
@@ -167,7 +168,7 @@
   tbody th{font-weight:400;font-style:italic;color:var(--text);width:16rem}
   td{color:color-mix(in srgb,var(--text) 78%,transparent)}
   .ours{color:var(--text);background:color-mix(in srgb,var(--accent) 6%,transparent)}
-  thead .ours{color:var(--accent)}
+  thead .ours{color:var(--accent-text,var(--accent))}
   .foot-note{font-size:.88rem;color:var(--muted);margin:1rem 0 0}
 
   /* faq */
@@ -175,7 +176,7 @@
   .faq details:last-child{border-bottom:1px solid var(--line)}
   .faq summary{cursor:pointer;list-style:none;padding:1rem 2.4rem 1rem 0;font-size:1.22rem;line-height:1.3;font-style:italic;position:relative;min-height:44px}
   .faq summary::-webkit-details-marker{display:none}
-  .faq summary::after{content:"+";position:absolute;right:.2rem;top:1rem;font:400 1rem/1 var(--label);color:var(--accent)}
+  .faq summary::after{content:"+";position:absolute;right:.2rem;top:1rem;font:400 1rem/1 var(--label);color:var(--accent-text,var(--accent))}
   .faq details[open] summary::after{content:"−"}
   .faq details p{padding:0 2.4rem 1.1rem 0;margin:0;color:color-mix(in srgb,var(--text) 82%,transparent)}
 
@@ -244,4 +245,20 @@
   .nums>div{border-right:0;border-bottom:1px solid var(--line)}
   .nums>div:last-child{border-bottom:0}
   th,td{padding:.7rem .8rem}
+}
+@layer components{
+  .tags{display:flex;flex-wrap:wrap;gap:.4rem;margin:0 0 1rem}
+  .tag{border:1px solid var(--line);padding:.3rem .55rem;color:var(--muted);font-size:.68rem;letter-spacing:.12em}
+  .tag.on{color:var(--accent-text,var(--accent));border-color:color-mix(in srgb,var(--accent) 40%,transparent)}
+  .install-cols{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:1.4rem}
+  .install-cols>div{border:1px solid var(--line);background:color-mix(in srgb,var(--panel) 70%,transparent);padding:1.2rem}
+  .install-cols h3{margin-bottom:.2rem}
+  .install-cols .label{margin-bottom:.8rem}
+  .install-cols pre{background:var(--panel);border:1px solid var(--line-strong);padding:.8rem 1rem;font-size:.78rem;white-space:pre-wrap;overflow-wrap:anywhere;margin-bottom:.9rem}
+  .install-cols p{font-size:.98rem;line-height:1.5;color:color-mix(in srgb,var(--text) 82%,transparent);margin:0}
+}
+@media (max-width:900px){.install-cols{grid-template-columns:1fr}}
+@layer components{
+  .chapter p.label,.center p.label,.block-head p.label,p.label{font-size:.78rem;line-height:1.3;margin:0 0 .9rem;color:var(--muted);max-width:none}
+  .hero p.label{margin-bottom:1.1rem}
 }
