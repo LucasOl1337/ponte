@@ -8,6 +8,7 @@ import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import { readFile } from 'node:fs/promises';
 import { makeDocument, makeWindow } from './helpers/dom.mjs';
+import { runAppWithModules } from './helpers/app-scripts.mjs';
 
 const read = name => readFile(new URL(`../public/${name}`, import.meta.url), 'utf8');
 const [html, runtime, shortcutsScript, layoutScript, app] = await Promise.all(['index.html', 'i18n.js', 'mobile-shortcuts.js', 'mobile-control-layout.js', 'app.js'].map(read));
@@ -49,7 +50,7 @@ function harness({ phone = true } = {}) {
   vm.runInContext(layoutScript, context);
   // In a browser window is the global object; this VM keeps them apart.
   window.PonteControlLayout = context.PonteControlLayout;
-  vm.runInContext(app, context);
+  runAppWithModules(context, app);
   const el = selector => selector.split(/\s+(?![^\[]*\])/).reduce((root, part) => root && root.querySelector(part), document);
   const h = { document, window, calls, saved, form, el, run: source => vm.runInContext(source, context),
     actions: () => calls.filter(call => call.path === '/api/action').map(call => JSON.parse(call.body)) };

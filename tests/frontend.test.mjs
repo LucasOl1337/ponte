@@ -3,15 +3,17 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import vm from 'node:vm';
 import { makeDocument, makeWindow } from './helpers/dom.mjs';
+import { runAppWithModules } from './helpers/app-scripts.mjs';
 
 // Evaluate the production parser alone: no DOM initialization, network access,
 // actual monitor capture or microphone permission is involved in these tests.
-const [source, htmlSource, i18nSource] = await Promise.all([
+const [source, parserSource, mediaSource, htmlSource, i18nSource] = await Promise.all([
   readFile(new URL('../public/app.js', import.meta.url), 'utf8'),
+  readFile(new URL('../public/app/screen-stream.js', import.meta.url), 'utf8'),
+  readFile(new URL('../public/app/media-ui.js', import.meta.url), 'utf8'),
   readFile(new URL('../public/index.html', import.meta.url), 'utf8'),
   readFile(new URL('../public/i18n.js', import.meta.url), 'utf8'),
 ]);
-const parserSource = source.slice(source.indexOf('const MAX_FRAME_BYTES ='), source.indexOf('\nfunction screenIsVisible()'));
 const MAX_FRAME = 8 * 1024 * 1024;
 const timestamp = 1770000000000;
 
@@ -531,7 +533,7 @@ test('the "you said" bubble and toasts leave on their own and on the first touch
 });
 
 test('Android permission dialog keeps the pending microphone request, while background closes it', () => {
-  const handlerSource = source.slice(source.indexOf("window.addEventListener('ponte-native-pause', event =>"), source.indexOf("window.addEventListener('hashchange'"));
+  const handlerSource = mediaSource.slice(mediaSource.indexOf("window.addEventListener('ponte-native-pause', event =>"), mediaSource.indexOf("window.addEventListener('hashchange'"));
   let listener;
   const calls = [];
   const context = vm.createContext({
@@ -615,7 +617,7 @@ function powerUiHarness({ stored = { 'ponte-pair-token': 'synthetic-token' }, st
     },
   });
   vm.runInContext(i18nSource, context);
-  vm.runInContext(source, context);
+  runAppWithModules(context, source);
   return {
     context,
     window,
@@ -1360,7 +1362,7 @@ test('monitor button opens the explicit selector without changing destination or
 
 // The adapter is pure: evaluate it with a fake clock, no DOM or stream.
 function adapterHarness(options = {}) {
-  const adapterSource = source.slice(source.indexOf('const LIVE_LADDER ='), source.indexOf('\nfunction applyLiveProfile('));
+  const adapterSource = parserSource.slice(parserSource.indexOf('const LIVE_LADDER ='), parserSource.indexOf('\nfunction applyLiveProfile('));
   const clock = { at: 0 };
   const context = vm.createContext({ Math });
   vm.runInContext(`${adapterSource}\nglobalThis.create = createLiveAdapter;`, context);
@@ -1412,7 +1414,7 @@ test('auto quality judges the link against what the PC can capture, not the requ
 });
 
 test('auto quality opens where the last session settled, or at sharp without recent history', () => {
-  const adapterSource = source.slice(source.indexOf('const LIVE_LADDER ='), source.indexOf('\nfunction applyLiveProfile('));
+  const adapterSource = parserSource.slice(parserSource.indexOf('const LIVE_LADDER ='), parserSource.indexOf('\nfunction applyLiveProfile('));
   const context = vm.createContext({ Math, Number, String });
   vm.runInContext(`${adapterSource}\nglobalThis.start = liveStartRung;`, context);
   const at = 1_800_000_000_000;
@@ -1426,7 +1428,7 @@ test('auto quality opens where the last session settled, or at sharp without rec
 });
 
 function chooserHarness() {
-  const adapterSource = source.slice(source.indexOf('const LIVE_LADDER ='), source.indexOf('\nfunction applyLiveProfile('));
+  const adapterSource = parserSource.slice(parserSource.indexOf('const LIVE_LADDER ='), parserSource.indexOf('\nfunction applyLiveProfile('));
   const clock = { at: 0 };
   const context = vm.createContext({ Math, Number, String });
   vm.runInContext(`${adapterSource}\nglobalThis.create = createAutoChooser; globalThis.linkKbps = jpegLinkKbps;`, context);

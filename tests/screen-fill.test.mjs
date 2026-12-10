@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import { readFile } from 'node:fs/promises';
 import { makeDocument, makeWindow } from './helpers/dom.mjs';
+import { runAppWithModules } from './helpers/app-scripts.mjs';
 
 const read = name => readFile(new URL(`../public/${name}`, import.meta.url), 'utf8');
 const [html, runtime, app] = await Promise.all(['index.html', 'i18n.js', 'app.js'].map(read));
@@ -59,7 +60,7 @@ function harness({ form = authForm(), gate = null, stored = {} } = {}) {
       return ok({ ok: true });
     },
   });
-  vm.runInContext(runtime, context); vm.runInContext(app, context);
+  vm.runInContext(runtime, context); runAppWithModules(context, app);
   const el = selector => selector.split(/\s+(?![^\[]*\])/).reduce((root, part) => root && root.querySelector(part), document);
   const h = { document, window, calls, saved, form, el, run: source => vm.runInContext(source, context),
     actions: () => calls.filter(call => call.path === '/api/action').map(call => JSON.parse(call.body)) };

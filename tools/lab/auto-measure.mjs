@@ -44,9 +44,9 @@ const { connect } = await import('../../backend/ws.mjs');
 const { parseVideoHeader } = await import('../../backend/rd.mjs');
 
 // The page's chooser, as the page has it.
-const appSource = await readFile(path.join(root, 'public/app.js'), 'utf8');
-const context = vm.createContext({ Math, Number, String, Date });
-vm.runInContext(`${appSource.slice(appSource.indexOf('const LIVE_LADDER ='), appSource.indexOf('\nfunction applyLiveProfile('))}\nglobalThis.create = createAutoChooser; globalThis.linkKbps = jpegLinkKbps;`, context);
+const streamSource = await readFile(path.join(root, 'public/app/screen-stream.js'), 'utf8');
+const context = vm.createContext({ Math, Number, String, Date, Uint8Array, TextDecoder, URL, encodeURIComponent, t: key => key });
+vm.runInContext(`${streamSource}\nglobalThis.create = createAutoChooser; globalThis.linkKbps = jpegLinkKbps;`, context);
 const chooser = context.create();
 if (opt('start') === 'jpeg') { chooser.start(); for (let i = 0; i < 2; i++) chooser.video(false); }
 

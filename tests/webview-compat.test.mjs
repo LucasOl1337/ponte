@@ -5,7 +5,11 @@ import { readdir, readFile } from 'node:fs/promises';
 const banned = [/Object\.hasOwn/, /structuredClone/, /Promise\.any/, /\.replaceAll\(/, /\?\?=/, /\|\|=|&&=/, /\.at\(/, /randomUUID/, /findLast/, /WeakRef/, /FinalizationRegistry/];
 test('public scripts avoid post-Chrome-83 APIs', async () => {
  const dir = new URL('../public/', import.meta.url);
- for (const name of (await readdir(dir)).filter(name => name.endsWith('.js'))) {
+ const roots = [
+  ...(await readdir(dir)).filter(name => name.endsWith('.js')),
+  ...(await readdir(new URL('app/', dir))).filter(name => name.endsWith('.js')).map(name => `app/${name}`),
+ ];
+ for (const name of roots) {
   const source = await readFile(new URL(name, dir), 'utf8');
   for (const pattern of banned) assert.ok(!pattern.test(source), `${name} uses banned ${pattern}`);
  }

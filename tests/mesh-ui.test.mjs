@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import { readFile } from 'node:fs/promises';
 import { makeDocument, makeWindow } from './helpers/dom.mjs';
+import { runAppWithModules } from './helpers/app-scripts.mjs';
 import { composeDevices } from '../backend/devices.mjs';
 
 const read = name => readFile(new URL(`../public/${name}`, import.meta.url), 'utf8');
@@ -70,7 +71,7 @@ function harness({ respond = () => null, devices = listing } = {}) {
       return ok({ ok: true });
     },
   });
-  vm.runInContext(runtime, context); vm.runInContext(app, context);
+  vm.runInContext(runtime, context); runAppWithModules(context, app);
   const row = name => document.querySelectorAll('.device-row').find(item => item.querySelector('.device-name')?.textContent === name) || null;
   return { document, calls, row, el: selector => document.querySelector(selector), run: source => vm.runInContext(source, context) };
 }

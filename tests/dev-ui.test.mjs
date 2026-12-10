@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import { readFile } from 'node:fs/promises';
 import { makeDocument, makeWindow } from './helpers/dom.mjs';
+import { runAppWithModules } from './helpers/app-scripts.mjs';
 
 const read = name => readFile(new URL(`../public/${name}`, import.meta.url), 'utf8');
 const [html, runtime, app] = await Promise.all(['index.html', 'i18n.js', 'app.js'].map(read));
@@ -34,7 +35,7 @@ function harness({ sessions = [shell, claude], respond = () => null, window: ext
       return ok({ ok: true });
     },
   });
-  vm.runInContext(runtime, context); vm.runInContext(app, context);
+  vm.runInContext(runtime, context); runAppWithModules(context, app);
   return { document, window, context, calls, timers, saved, el: selector => document.querySelector(selector), run: source => vm.runInContext(source, context), writes: () => calls.filter(call => call.method !== 'GET'),
     // Runs the timers queued with this delay (the 300 ms resize debounce), not the polling.
     fire: async ms => { const due = pending.filter(item => item.ms === ms); due.forEach(item => pending.splice(pending.indexOf(item), 1)); due.forEach(item => item.callback()); await flush(); } };

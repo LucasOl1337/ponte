@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import vm from 'node:vm';
 import { makeDocument, makeWindow } from './helpers/dom.mjs';
+import { runAppWithModules } from './helpers/app-scripts.mjs';
 
 const [source, htmlSource, i18nSource] = await Promise.all([
   readFile(new URL('../public/app.js', import.meta.url), 'utf8'),
@@ -40,7 +41,7 @@ function harness({ shared = [], sessions = [{ id: TERMINAL, title: 'Terminal 1' 
     },
   });
   vm.runInContext(i18nSource, context);
-  vm.runInContext(source, context);
+  runAppWithModules(context, source);
   return { window, document, calls, el: selector => document.querySelector(selector), run: code => vm.runInContext(code, context), writes: () => calls.filter(call => call.method !== 'GET') };
 }
 

@@ -23,7 +23,10 @@ public final class LoopbackProxy implements Closeable {
     private static final Set<String> STATIC_PATHS = new HashSet<>(Arrays.asList(
         "/", "/index.html", "/app.js", "/i18n.js", "/vitrine.js", "/styles.css", "/sw.js", "/manifest.webmanifest",
         "/icon.svg", "/icon-192.png", "/icon-512.png", "/progress.html", "/progress.js", "/progress.json",
-        "/mobile-shortcuts.js", "/mobile-shortcuts.css", "/mobile-control-layout.js", "/mobile-control-layout.css"));
+        "/mobile-shortcuts.js", "/mobile-shortcuts.css", "/mobile-control-layout.js", "/mobile-control-layout.css",
+        "/app/screen-stream.js", "/app/ansi.js", "/app/keybar.js", "/app/mesh-fleet.js", "/app/state-view.js",
+        "/app/live-stream.js", "/app/screen-input.js", "/app/agents-ui.js", "/app/terminals-ui.js",
+        "/app/media-ui.js", "/app/dev-ui.js"));
     private static final Set<String> FORWARD_HEADERS = new HashSet<>(Arrays.asList(
         "authorization", "content-type", "accept", "accept-language", "range", "accept-encoding", "if-none-match"));
     private static final Set<String> RESPONSE_HEADERS = new HashSet<>(Arrays.asList(
