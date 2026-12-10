@@ -379,7 +379,7 @@ public final class LoopbackProxy implements Closeable {
             if (!target.startsWith("/") || target.startsWith("//") || uri.isAbsolute() || uri.getRawAuthority() != null || uri.getFragment() != null
                     || uri.getRawPath() == null || uri.getRawPath().contains("%") || !target.matches("[\\x21-\\x7e]+")) throw new ProxyError(400, "proxy_path");
             String path = uri.getRawPath();
-            boolean staticGet = STATIC_PATHS.contains(path) && (method.equals("GET") || method.equals("HEAD"));
+            boolean staticGet = (STATIC_PATHS.contains(path) || path.matches("/app/[a-z0-9-]+\\.js")) && (method.equals("GET") || method.equals("HEAD"));
             boolean terminalItem = path.matches("/api/terminals/[a-f0-9]{24}");
             boolean imageItem = path.matches("/api/images/[0-9]{8}-[0-9]{6}-[a-f0-9]{8}");
             String agentItem = "/api/agents/(p-[0-9]{1,10}-[0-9]{1,20}|w-[0-9a-f]{1,32})";

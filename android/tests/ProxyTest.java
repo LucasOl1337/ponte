@@ -255,6 +255,39 @@ public final class ProxyTest {
         check(remote.hits.get() == before, "denied power requests never reach upstream");
     }
 
+    static void appModuleRoutes(LoopbackProxy proxy, Remote remote) throws Exception {
+        String[][] allowed = {
+            {"GET", "/app/foo-bar.js"},
+            {"HEAD", "/app/foo-bar.js"},
+            {"GET", "/app/foo-bar.js?v=0.1.0-alpha.56"},
+            {"GET", "/app/screen-stream.js"},
+            {"GET", "/app/future-mod-2.js"},
+        };
+        for (String[] route : allowed) {
+            int before = remote.hits.get();
+            check(raw(proxy, request(proxy, route[0], route[1], "")).startsWith("HTTP/1.1 200"), "app module route allowed: " + route[0] + " " + route[1]);
+            check(remote.hits.get() == before + 1 && route[0].equals(remote.method.get()) && route[1].equals(remote.target.get()), "app module method and target preserved");
+        }
+        int before = remote.hits.get();
+        String[][] denied = {
+            {"GET", "/app/../etc/passwd"},
+            {"GET", "/app/sub/x.js"},
+            {"GET", "/app/.hidden.js"},
+            {"GET", "/app/..js"},
+            {"GET", "/app/FOO.js"},
+            {"GET", "/app/foo-bar.css"},
+            {"GET", "/app/"},
+            {"GET", "/app/.js"},
+            {"POST", "/app/foo-bar.js"},
+            {"DELETE", "/app/foo-bar.js"},
+        };
+        for (String[] route : denied) {
+            check(raw(proxy, request(proxy, route[0], route[1], "")).startsWith("HTTP/1.1 404"), "invalid app module path/method denied: " + route[0] + " " + route[1]);
+        }
+        check(raw(proxy, request(proxy, "GET", "/app/%2e%2e/etc/passwd", "")).startsWith("HTTP/1.1 400"), "encoded app module traversal denied");
+        check(remote.hits.get() == before, "denied app module requests never reach upstream");
+    }
+
     /** An upstream that answers the WebSocket upgrade with 101 and echoes what follows. */
     static final class EchoUpstream implements AutoCloseable {
         final SSLServerSocket server;
@@ -354,6 +387,7 @@ public final class ProxyTest {
             staticRevalidation(proxy, remote);
             agentRoutes(proxy, remote);
             powerAndRegionRoutes(proxy, remote);
+            appModuleRoutes(proxy, remote);
             check(raw(proxy, request(proxy, "GET", "/api/state", "Origin: https://evil.example\r\n")).startsWith("HTTP/1.1 403"), "foreign Origin denied");
             check(raw(proxy, "GET /api/state HTTP/1.1\r\nHost: evil.example\r\n\r\n").startsWith("HTTP/1.1 403"), "foreign Host denied");
             check(raw(proxy, request(proxy, "GET", "https://evil.example/", "")).startsWith("HTTP/1.1 400"), "absolute URL denied");

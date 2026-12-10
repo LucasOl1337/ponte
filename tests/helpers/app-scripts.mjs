@@ -1,12 +1,12 @@
-// Loads the modular public/app/*.js scripts in the exact <script> order
-// declared in public/index.html, so VM tests execute the same files as the browser.
+// Loads the modular public/app/*.js scripts in the exact bundle order
+// served by server.mjs for /app.js, so VM tests execute the same files as the browser.
 import vm from 'node:vm';
 import { readFile } from 'node:fs/promises';
+import { APP_BUNDLE_MODULES } from '../../server.mjs';
 
 const publicDir = new URL('../../public/', import.meta.url);
-const indexHtml = await readFile(new URL('index.html', publicDir), 'utf8');
 
-export const APP_MODULE_PATHS = [...indexHtml.matchAll(/<script\s+src="(\/app\/[^"?]+)(?:\?[^"]*)?"/g)].map(m => m[1]);
+export const APP_MODULE_PATHS = [...APP_BUNDLE_MODULES];
 
 const moduleEntries = await Promise.all(
   APP_MODULE_PATHS.map(async urlPath => ({
