@@ -28,6 +28,7 @@ ids, listed in $XDG_STATE_HOME/omarchy/monitor-workspaces as
 workspace 23. Without that file "block" is null and ids are global.
 """
 import json
+import logging
 import os
 from pathlib import Path
 import re
@@ -224,8 +225,8 @@ def line_pipe(stream):
         try:
             for line in stream:
                 os.write(write_end, line.encode() if isinstance(line, str) else line)
-        except (OSError, ValueError):
-            pass
+        except (OSError, ValueError) as error:
+            logging.getLogger(__name__).debug('line_pipe pump ended: %s', error)
         finally:
             os.close(write_end)
 
