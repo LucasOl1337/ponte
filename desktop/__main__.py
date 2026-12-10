@@ -1,6 +1,7 @@
 """Ponte Desktop entry point. Offline commands do not import Qt or initialize ADB."""
 import argparse
 import json
+import logging
 import os
 from pathlib import Path
 import signal
@@ -8,6 +9,7 @@ import subprocess
 import sys
 import time
 
+logger = logging.getLogger(__name__)
 ROOT = Path(__file__).resolve().parent.parent
 EXIT_CODES = {'success': 0, 'usage': 2, 'dependency': 3, 'timeout': 4, 'device': 5, 'command': 6, 'interrupted': 130}
 COMMANDS = [
@@ -150,8 +152,8 @@ def run_mirror(command):
                     except subprocess.TimeoutExpired:
                         child.kill()
                         child.wait(timeout=3)
-                except ProcessLookupError:
-                    pass
+                except ProcessLookupError as error:
+                    logger.debug('mirror child already exited during shutdown: %s', error)
         finally:
             for sig, handler in old_handlers.items():
                 signal.signal(sig, handler)

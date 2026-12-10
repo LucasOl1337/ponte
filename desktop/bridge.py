@@ -10,6 +10,7 @@ CLI/UI adapters own process launch for the argv returned by mirror_command().
 import importlib.util
 import ipaddress
 import json
+import logging
 import os
 from pathlib import Path
 import re
@@ -20,6 +21,8 @@ import stat
 import subprocess
 
 __all__ = ["BridgeError", "DesktopBridge", "schema"]
+
+logger = logging.getLogger(__name__)
 
 _TIMEOUT = 8
 _PAIR_TIMEOUT = 15
@@ -107,8 +110,8 @@ def _open_directory(path, *, create=False, private=False):
             if create:
                 try:
                     os.mkdir(component, mode=0o700, dir_fd=fd)
-                except FileExistsError:
-                    pass
+                except FileExistsError as error:
+                    logger.debug("directory component %s already exists: %s", component, error)
             child = os.open(component, flags, dir_fd=fd)
             os.close(fd)
             fd = child
@@ -308,8 +311,8 @@ class DesktopBridge:
             parent = _open_directory(self._data_dir, create=True, private=True)
             try:
                 _check_private_file(os.stat("desktop.json", dir_fd=parent, follow_symlinks=False))
-            except FileNotFoundError:
-                pass
+            except FileNotFoundError as error:
+                logger.debug("desktop.json does not exist yet before persist: %s", error)
             temporary = ".desktop-" + secrets.token_hex(16)
             fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC,
                          0o600, dir_fd=parent)
@@ -332,8 +335,8 @@ class DesktopBridge:
             if created and temporary is not None and parent is not None:
                 try:
                     os.unlink(temporary, dir_fd=parent)
-                except OSError:
-                    pass
+                except OSError as error:
+                    logger.debug("failed to clean up temporary desktop prefs file %s: %s", temporary, error)
             if parent is not None:
                 os.close(parent)
         self._selected = selected
@@ -461,8 +464,8 @@ class DesktopBridge:
             parent = _open_directory(output.parent)
             try:
                 os.stat(output.name, dir_fd=parent, follow_symlinks=False)
-            except FileNotFoundError:
-                pass
+            except FileNotFoundError as error:
+                logger.debug("screenshot target %s does not exist yet: %s", output.name, error)
             else:
                 raise BridgeError("output_exists", "Screenshot output already exists and will not be overwritten.")
             self._require_device(serial)
@@ -496,9 +499,9 @@ class DesktopBridge:
                     info = os.stat(output.name, dir_fd=parent, follow_symlinks=False)
                     if identity == (info.st_dev, info.st_ino):
                         os.unlink(output.name, dir_fd=parent)
-                except OSError:
+                except OSError as error:
                     # Never replace the original error or delete another writer's entry.
-                    pass
+                    logger.debug("failed to clean up partial screenshot %s: %s", output.name, error)
             if parent is not None:
                 os.close(parent)
 

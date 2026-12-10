@@ -23,6 +23,7 @@ which add a copied session or a patch on the machine that continues the work.
 """
 import io
 import json
+import logging
 import os
 import re
 import sqlite3
@@ -32,9 +33,11 @@ import tarfile
 import tempfile
 import time
 
+logger = logging.getLogger(__name__)
+
 VERSION = 1
 HOME = os.path.expanduser('~')
-AGENT_NAMES = ('claude', 'codex', 'jcode', 'opencode', 'gemini', 'grok', 'pi', 'aider', 'amp', 'goose', 'crush', 'qwen', 'cursor-agent')
+AGENT_NAMES = frozenset(('claude', 'codex', 'jcode', 'opencode', 'gemini', 'grok', 'pi', 'aider', 'amp', 'goose', 'crush', 'qwen', 'cursor-agent'))
 SESSION_DAYS = 14
 SESSION_LIMIT = 12
 ID = {
@@ -42,6 +45,16 @@ ID = {
     'codex': re.compile(r'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'),
     'jcode': re.compile(r'^session_[a-z0-9]{1,32}_[0-9]{10,16}_[0-9a-f]{8,32}$'),
 }
+_RE_WS = re.compile(r'\s+')
+_RE_ROLLOUT = re.compile(r'/rollout-.+-([0-9a-f-]{36})\.jsonl$')
+_RE_NON_ALNUM = re.compile(r'[^a-zA-Z0-9]')
+_RE_GIT_SUFFIX = re.compile(r'\.git$')
+_RE_SSH_ORIGIN = re.compile(r'^(?:ssh://)?git@([^:/]+)[:/]')
+_RE_HTTP_ORIGIN = re.compile(r'^https?://(?:[^@/]+@)?')
+_RE_BRANCH = re.compile(r'^[A-Za-z0-9._/-]{1,200}$')
+_RE_SHA = re.compile(r'^[0-9a-f]{40,64}$')
+_RE_SSH_HOST = re.compile(r'^\s*Host\s+(.+?)\s*$', re.I)
+_RE_SSH_NAME = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$')
 CLAUDE = os.path.join(HOME, '.claude')
 CODEX = os.path.join(HOME, '.codex')
 JCODE = os.path.join(HOME, '.jcode')
@@ -58,7 +71,7 @@ def fail(code, **extra):
 
 
 def one_line(text, limit=160):
-    text = re.sub(r'\s+', ' ', str(text or '')).strip()
+    text = _RE_WS.sub(' ', str(text or '')).strip()
     return text if len(text) <= limit else text[:limit - 1] + '\u2026'
 
 
@@ -66,8 +79,17 @@ def short(path):
     return '~' + path[len(HOME):] if path and (path == HOME or path.startswith(HOME + '/')) else path
 
 
-def which(name):
-    for directory in os.environ.get('PATH', '/usr/bin:/bin').split(os.pathsep) + [os.path.join(HOME, '.local/bin'), os.path.join(HOME, '.local/share/mise/shims'), '/usr/local/bin', '/snap/bin']:
+def _search_dirs():
+    return os.environ.get('PATH', '/usr/bin:/bin').split(os.pathsep) + [
+        os.path.join(HOME, '.local/bin'),
+        os.path.join(HOME, '.local/share/mise/shims'),
+        '/usr/local/bin',
+        '/snap/bin',
+    ]
+
+
+def which(name, search_dirs=None):
+    for directory in (search_dirs if search_dirs is not None else _search_dirs()):
         candidate = os.path.join(directory, name)
         if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
             return candidate
@@ -133,19 +155,30 @@ def live_agents():
     """Agent processes (top-level only) with their cwd and, when the agent
     says so, the session they hold."""
     procs = {}
+    agents = set()
     for name in os.listdir('/proc'):
         if not name.isdigit():
             continue
         pid = int(name)
         try:
-            with open('/proc/%d/stat' % pid) as handle:
-                text = handle.read()
-            comm = text[text.index('(') + 1:text.rindex(')')]
-            ppid = int(text[text.rindex(')') + 2:].split(' ')[1])
-        except (OSError, ValueError):
+            with open('/proc/%d/stat' % pid, 'rb') as handle:
+                raw = handle.read(256)
+            lparen = raw.find(b'(')
+            rparen = raw.rfind(b')')
+            if lparen < 0 or rparen <= lparen:
+                continue
+            comm = raw[lparen + 1:rparen].decode('utf-8', 'replace')
+            ppid = int(raw[rparen + 2:].split(b' ', 2)[1])
+        except (OSError, ValueError, IndexError):
             continue
         procs[pid] = (comm, ppid)
-    agents = {pid for pid, (comm, _) in procs.items() if comm in AGENT_NAMES}
+        if comm in AGENT_NAMES:
+            agents.add(pid)
+    children_by_ppid = None
+    if any(procs[pid][0] == 'codex' for pid in agents):
+        children_by_ppid = {}
+        for cpid, (_, ppid) in procs.items():
+            children_by_ppid.setdefault(ppid, []).append(cpid)
 
     def nested(pid):
         seen = 0
@@ -165,20 +198,20 @@ def live_agents():
                     with open(os.path.join(CLAUDE, 'sessions', name)) as handle:
                         value = json.load(handle)
                     claude_by_pid[int(name[:-5])] = value
-                except (OSError, ValueError):
-                    pass
-    except OSError:
-        pass
+                except (OSError, ValueError) as error:
+                    logger.debug('skipping unreadable claude session %s: %s', name, error)
+    except OSError as error:
+        logger.debug('claude sessions directory unavailable: %s', error)
     jcode_by_pid = {}
     try:
         for name in os.listdir(os.path.join(JCODE, 'active_pids')):
             try:
                 with open(os.path.join(JCODE, 'active_pids', name)) as handle:
                     jcode_by_pid[int(handle.read().strip())] = name
-            except (OSError, ValueError):
-                pass
-    except OSError:
-        pass
+            except (OSError, ValueError) as error:
+                logger.debug('skipping unreadable jcode pid file %s: %s', name, error)
+    except OSError as error:
+        logger.debug('jcode active_pids directory unavailable: %s', error)
 
     result = []
     for pid in sorted(agents):
@@ -186,7 +219,8 @@ def live_agents():
         if nested(pid):
             continue
         try:
-            argv = open('/proc/%d/cmdline' % pid, 'rb').read().split(b'\0')
+            with open('/proc/%d/cmdline' % pid, 'rb') as handle:
+                argv = handle.read().split(b'\0')
             argv = [part.decode('utf-8', 'replace') for part in argv if part]
         except OSError:
             argv = []
@@ -206,15 +240,18 @@ def live_agents():
         elif comm == 'jcode':
             session = jcode_by_pid.get(pid)
         elif comm == 'codex':
-            for family in [pid] + [child for child, (_, parent) in procs.items() if parent == pid]:
+            for family in [pid] + children_by_ppid.get(pid, []):
                 try:
                     for fd in os.listdir('/proc/%d/fd' % family):
                         target = os.readlink('/proc/%d/fd/%s' % (family, fd))
-                        match = re.search(r'/rollout-.+-([0-9a-f-]{36})\.jsonl$', target)
+                        match = _RE_ROLLOUT.search(target)
                         if match:
                             session = match.group(1)
-                except OSError:
-                    pass
+                            break
+                except OSError as error:
+                    logger.debug('could not inspect codex fd for pid %d: %s', family, error)
+                if session:
+                    break
         result.append({'kind': comm, 'pid': pid, 'cwd': short(cwd), 'session': session})
     return result
 
@@ -250,8 +287,8 @@ def claude_file(session_id):
             path = os.path.join(base, folder, session_id + '.jsonl')
             if os.path.isfile(path):
                 return path
-    except OSError:
-        pass
+    except OSError as error:
+        logger.debug('claude projects directory unavailable: %s', error)
     return None
 
 
@@ -262,19 +299,39 @@ def claude_summary(path):
     title = cwd = branch = prompt = None
     entry = None
     start_cwd = None
-    for record in records(head(path, 32 * 1024)):
-        if not start_cwd and isinstance(record.get('cwd'), str):
-            start_cwd = record['cwd']
-        if not entry and isinstance(record.get('entrypoint'), str):
-            entry = record['entrypoint']
-    for record in records(tail(path)):
+    tail_size = 256 * 1024
+    head_size = 32 * 1024
+    with open(path, 'rb') as handle:
+        handle.seek(0, 2)
+        length = handle.tell()
+        if length <= tail_size:
+            handle.seek(0)
+            tail_lines = handle.read().decode('utf-8', 'replace').split('\n')
+            head_lines = None
+        else:
+            handle.seek(0)
+            head_lines = handle.read(head_size).decode('utf-8', 'replace').split('\n')
+            handle.seek(length - tail_size)
+            tail_lines = handle.read().decode('utf-8', 'replace').split('\n')[1:]
+    if head_lines is not None:
+        for record in records(head_lines):
+            if not start_cwd and isinstance(record.get('cwd'), str):
+                start_cwd = record['cwd']
+            if not entry and isinstance(record.get('entrypoint'), str):
+                entry = record['entrypoint']
+            if start_cwd and entry:
+                break
+    for record in records(tail_lines):
+        rec_cwd = record.get('cwd')
+        if isinstance(rec_cwd, str):
+            if head_lines is None and not start_cwd:
+                start_cwd = rec_cwd
+            cwd = rec_cwd
         kind = record.get('type')
         if kind == 'ai-title' and record.get('aiTitle'):
             title = record['aiTitle']
         elif kind == 'custom-title' and record.get('customTitle'):
             title = record['customTitle']
-        if isinstance(record.get('cwd'), str):
-            cwd = record['cwd']
         if isinstance(record.get('gitBranch'), str) and record['gitBranch']:
             branch = record['gitBranch']
         if not entry and isinstance(record.get('entrypoint'), str):
@@ -313,18 +370,18 @@ def claude_sessions(since):
     for folder in folders:
         directory = os.path.join(base, folder)
         try:
-            entries = os.scandir(directory)
+            with os.scandir(directory) as entries:
+                for entry in entries:
+                    if not entry.name.endswith('.jsonl') or not ID['claude'].match(entry.name[:-6]):
+                        continue
+                    try:
+                        stat = entry.stat()
+                    except OSError:
+                        continue
+                    if stat.st_mtime >= since and stat.st_size > 2048:
+                        found.append((stat.st_mtime, entry.name[:-6], entry.path))
         except OSError:
             continue
-        for entry in entries:
-            if not entry.name.endswith('.jsonl') or not ID['claude'].match(entry.name[:-6]):
-                continue
-            try:
-                stat = entry.stat()
-            except OSError:
-                continue
-            if stat.st_mtime >= since and stat.st_size > 2048:
-                found.append((stat.st_mtime, entry.name[:-6], entry.path))
     found.sort(reverse=True)
     result = []
     for mtime, session_id, path in found[:SESSION_LIMIT * 3]:
@@ -414,16 +471,19 @@ def probe():
                 key, value = line.split(':', 1)
                 if key in ('MemTotal', 'MemAvailable'):
                     memory[key] = int(value.split()[0]) * 1024
-    except (OSError, ValueError):
-        pass
-    tools = {name: bool(which(name)) for name in ('claude', 'codex', 'jcode', 'tmux', 'git', 'node')}
+                    if len(memory) == 2:
+                        break
+    except (OSError, ValueError) as error:
+        logger.debug('could not read /proc/meminfo: %s', error)
+    search_dirs = _search_dirs()
+    tools = {name: bool(which(name, search_dirs)) for name in ('claude', 'codex', 'jcode', 'tmux', 'git', 'node')}
     ponte = None
     manifest = os.path.join(HOME, 'Projects', 'ponte', 'package.json')
     try:
         with open(manifest) as handle:
             ponte = json.load(handle).get('version')
-    except (OSError, ValueError):
-        pass
+    except (OSError, ValueError) as error:
+        logger.debug('could not read ponte manifest %s: %s', manifest, error)
     agents = live_agents()
     live = {(item['kind'], item['session']) for item in agents if item['session']}
     live |= {('jcode', name) for name in jcode_attached()}
@@ -431,8 +491,8 @@ def probe():
     for reader in (claude_sessions, codex_sessions, jcode_sessions):
         try:
             sessions.extend(reader(since))
-        except Exception:  # one broken store must not hide the others
-            pass
+        except Exception as error:  # one broken store must not hide the others
+            logger.debug('session reader %s failed: %s', reader.__name__, error)
     for item in sessions:
         item['live'] = (item['kind'], item['id']) in live
     sessions.sort(key=lambda item: item['updatedAt'], reverse=True)
@@ -469,27 +529,41 @@ def git_info(directory):
     except (RuntimeError, OSError, subprocess.SubprocessError):
         out({'exists': True, 'repo': False, 'dir': short(directory), 'dirAbs': directory, 'home': HOME})
         return
-    branch = git(root, 'symbolic-ref', '--quiet', '--short', 'HEAD', check=False) or None
-    head_sha = git(root, 'rev-parse', 'HEAD', check=False) or None
-    upstream = git(root, 'rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{u}', check=False) or None
+    branch = head_sha = upstream = None
     ahead = behind = None
-    if upstream:
-        counts = git(root, 'rev-list', '--left-right', '--count', 'HEAD...@{u}', check=False).split()
-        if len(counts) == 2:
-            ahead, behind = int(counts[0]), int(counts[1])
-    status = git(root, 'status', '--porcelain=v1', '--untracked-files=normal', check=False).splitlines()
+    changed = untracked = 0
+    for line in git(root, 'status', '--porcelain=v2', '--branch', '--untracked-files=normal', check=False).splitlines():
+        if line.startswith('# branch.oid '):
+            val = line[13:].strip()
+            head_sha = None if val == '(initial)' else (val or None)
+        elif line.startswith('# branch.head '):
+            val = line[14:].strip()
+            branch = None if val == '(detached)' else (val or None)
+        elif line.startswith('# branch.upstream '):
+            upstream = line[18:].strip() or None
+        elif line.startswith('# branch.ab '):
+            parts = line[12:].split()
+            if len(parts) == 2 and parts[0].startswith('+') and parts[1].startswith('-'):
+                try:
+                    ahead, behind = int(parts[0][1:]), int(parts[1][1:])
+                except ValueError as error:
+                    logger.debug('could not parse branch.ab %r: %s', line, error)
+        elif line.startswith('? '):
+            untracked += 1
+        elif line and not line.startswith('#'):
+            changed += 1
     origin = git(root, 'remote', 'get-url', 'origin', check=False) or None
     subject = git(root, 'log', '-1', '--format=%s', check=False) or None
     out({'exists': True, 'repo': True, 'dir': short(directory), 'dirAbs': directory, 'home': HOME, 'root': short(root), 'rootAbs': root, 'branch': branch, 'head': head_sha, 'subject': one_line(subject, 100),
          'upstream': upstream, 'ahead': ahead, 'behind': behind, 'origin': origin,
-         'changed': len([line for line in status if not line.startswith('??')]), 'untracked': len([line for line in status if line.startswith('??')])})
+         'changed': changed, 'untracked': untracked})
 
 
 def normalize_origin(url):
     url = (url or '').strip().rstrip('/')
-    url = re.sub(r'\.git$', '', url)
-    url = re.sub(r'^(?:ssh://)?git@([^:/]+)[:/]', r'\1/', url)
-    url = re.sub(r'^https?://(?:[^@/]+@)?', '', url)
+    url = _RE_GIT_SUFFIX.sub('', url)
+    url = _RE_SSH_ORIGIN.sub(r'\1/', url)
+    url = _RE_HTTP_ORIGIN.sub('', url)
     return url.lower()
 
 
@@ -507,8 +581,8 @@ def locate(origin, name, hint):
                 path = os.path.join(base, entry)
                 if os.path.isdir(os.path.join(path, '.git')) and path not in candidates:
                     candidates.append(path)
-        except OSError:
-            pass
+        except OSError as error:
+            logger.debug('could not scan %s for git repos: %s', base, error)
     for path in candidates[:400]:
         if not os.path.isdir(os.path.join(path, '.git')) and path != expand(hint):
             continue
@@ -633,7 +707,7 @@ def add_bytes(archive, name, data, mtime=None):
 
 
 def claude_folder(cwd):
-    return re.sub(r'[^a-zA-Z0-9]', '-', cwd)
+    return _RE_NON_ALNUM.sub('-', cwd)
 
 
 def session_files(kind, session_id):
@@ -661,8 +735,8 @@ def session_files(kind, session_id):
                 row = connection.execute('select rollout_path, cwd from threads where id = ?', (session_id,)).fetchone()
             if row:
                 path, cwd = row['rollout_path'], row['cwd']
-        except sqlite3.Error:
-            pass
+        except sqlite3.Error as error:
+            logger.debug('codex sqlite lookup failed for %s: %s', session_id, error)
         if not path or not os.path.isfile(path):
             for folder, _, names in os.walk(os.path.join(CODEX, 'sessions')):
                 for name in names:
@@ -761,8 +835,8 @@ def import_session(cwd, force):
                         value['status'] = 'Closed'
                     value['last_pid'] = None
                     content = json.dumps(value, ensure_ascii=False).encode()
-                except ValueError:
-                    pass
+                except ValueError as error:
+                    logger.debug('jcode session json invalid during import of %s: %s', target, error)
             os.makedirs(os.path.dirname(target), mode=0o700, exist_ok=True)
             if os.path.isfile(target):
                 os.replace(target, target + '.ponte-bak')
@@ -806,11 +880,11 @@ def refs(directory):
 
 def bundle(directory, branch, shas):
     root = git(expand(directory), 'rev-parse', '--show-toplevel')
-    if not re.match(r'^[A-Za-z0-9._/-]{1,200}$', branch) or '..' in branch:
+    if not _RE_BRANCH.match(branch) or '..' in branch:
         fail('GIT_FAILED', detail='bad branch')
     known = []
     if shas:
-        check = subprocess.run(['git', '-C', root, 'cat-file', '--batch-check'], input=''.join(sha + '^{commit}\n' for sha in shas if re.match(r'^[0-9a-f]{40,64}$', sha)).encode(), stdout=subprocess.PIPE, timeout=60)
+        check = subprocess.run(['git', '-C', root, 'cat-file', '--batch-check'], input=''.join(sha + '^{commit}\n' for sha in shas if _RE_SHA.match(sha)).encode(), stdout=subprocess.PIPE, timeout=60)
         for line in check.stdout.decode().splitlines():
             parts = line.split()
             if len(parts) >= 2 and parts[1] == 'commit':
@@ -832,8 +906,8 @@ def bundle(directory, branch, shas):
     finally:
         try:
             os.unlink(temporary)
-        except OSError:
-            pass
+        except OSError as error:
+            logger.debug('failed to remove temporary git bundle %s: %s', temporary, error)
 
 
 def unbundle(directory, branch, head_sha):
@@ -867,13 +941,13 @@ def ssh_aliases():
     try:
         with open(os.path.join(HOME, '.ssh', 'config')) as handle:
             for line in handle:
-                match = re.match(r'^\s*Host\s+(.+?)\s*$', line, re.I)
+                match = _RE_SSH_HOST.match(line)
                 if match:
-                    names = [name for name in match.group(1).split() if re.match(r'^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$', name)]
+                    names = [name for name in match.group(1).split() if _RE_SSH_NAME.match(name)]
                     if names and not any(ch in match.group(1) for ch in '*?!'):
                         lines.append(names)
-    except OSError:
-        pass
+    except OSError as error:
+        logger.debug('could not read ~/.ssh/config: %s', error)
     return lines
 
 

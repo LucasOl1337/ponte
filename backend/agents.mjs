@@ -25,6 +25,12 @@ const TITLE_IDLE = /^✳\s*/u;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const ID = /^(p-\d{1,10}-\d{1,20}|w-[0-9a-f]{1,32})$/;
 const JCODE_SESSION = /^session_[a-z0-9_]{1,120}$/;
+const THINK_BLOCK_RE = /<think>[\s\S]*?<\/think>/g;
+const DIGITS_RE = /^\d+$/;
+const PONTE_SESSION_RE = /^ponte_([a-f0-9]{24})$/;
+const MAESTRI_ENV_RE = /^MAESTRI_(WORKSPACE|TERMINAL)_ID=([0-9a-f-]{36})$/i;
+const GIT_REF_RE = /^ref: refs\/heads\/(.+)$/;
+const GIT_SHA_RE = /^[0-9a-f]{7,64}$/;
 const CPU_WORKING = 0.05; // share of one core between two scans
 const RECENT_WRITE_MS = 20000;
 const TAIL_BYTES = 512 * 1024;
@@ -187,7 +193,7 @@ export function jcodeMessages(lines) {
       } else if (message?.role === 'assistant') {
         for (const part of content) {
           // A turn that only thought writes an empty think block.
-          const text = part?.type === 'text' && typeof part.text === 'string' ? part.text.replace(/<think>[\s\S]*?<\/think>/g, '').trim() : '';
+          const text = part?.type === 'text' && typeof part.text === 'string' ? part.text.replace(THINK_BLOCK_RE, '').trim() : '';
           if (text) out.push({ role: 'assistant', text: clip(text, MESSAGE_CHARS), at });
           else if (part?.type === 'tool_use' && typeof part.name === 'string') out.push({ role: 'tool', text: toolLine(part.name, part.input), at });
         }
@@ -205,28 +211,76 @@ export const MESSAGE_PARSERS = { claude: claudeMessages, codex: codexMessages, j
 // model the agent reported. Nothing here is guessed from CPU.
 export function transcriptSummary(format, lines) {
   let turn = null, model = null, effort = null, provider = null, title = null, lastAt = null;
+  let last = null;
   const pending = new Set();
   for (const line of lines) {
     let entry; try { entry = JSON.parse(line); } catch { continue; }
     if (format === 'claude') {
       if (!entry || entry.isSidechain || entry.isMeta || !entry.message) continue;
       const content = entry.message.content;
+      const at = Date.parse(entry.timestamp) || null;
       if (entry.type === 'assistant') {
         if (typeof entry.message.model === 'string' && !entry.message.model.startsWith('<')) model = entry.message.model;
         const parts = Array.isArray(content) ? content : [];
-        for (const part of parts) if (part?.type === 'tool_use' && part.id) pending.add(part.id);
-        if (parts.some(part => part?.type === 'tool_use')) turn = 'working';
-        else if (parts.some(part => part?.type === 'text' && String(part.text || '').trim())) turn = entry.message.stop_reason === 'end_turn' || entry.message.stop_reason == null ? 'done' : 'working';
+        let hasToolUse = false, hasText = false;
+        for (const part of parts) {
+          if (part?.type === 'tool_use') {
+            hasToolUse = true;
+            if (part.id) pending.add(part.id);
+            if (typeof part.name === 'string') last = { role: 'tool', text: toolLine(part.name, part.input), at };
+          } else if (part?.type === 'text' && typeof part.text === 'string' && part.text.trim()) {
+            hasText = true;
+            last = { role: 'assistant', text: clip(part.text.trim(), MESSAGE_CHARS), at };
+          }
+        }
+        if (hasToolUse) turn = 'working';
+        else if (hasText) turn = entry.message.stop_reason === 'end_turn' || entry.message.stop_reason == null ? 'done' : 'working';
       } else if (entry.type === 'user') {
         const parts = Array.isArray(content) ? content : [];
-        for (const part of parts) if (part?.type === 'tool_result') pending.delete(part.tool_use_id);
-        if (typeof content === 'string' ? content.trim() && !content.trimStart().startsWith('<') : parts.some(part => part?.type === 'tool_result' || (part?.type === 'text' && !String(part.text || '').trimStart().startsWith('<')))) turn = 'working';
+        let working = false;
+        if (typeof content === 'string') {
+          const trimmed = content.trim();
+          if (trimmed && !trimmed.startsWith('<')) {
+            working = true;
+            last = { role: 'user', text: clip(trimmed, MESSAGE_CHARS), at };
+          }
+        } else {
+          const textParts = [];
+          for (const part of parts) {
+            if (part?.type === 'tool_result') {
+              pending.delete(part.tool_use_id);
+              working = true;
+            } else if (part?.type === 'text') {
+              const str = String(part.text || '');
+              if (!str.trimStart().startsWith('<')) working = true;
+              if (typeof part.text === 'string' && part.text.trim() && !part.text.trimStart().startsWith('<')) textParts.push(part.text);
+            } else if (part?.type === 'image') {
+              textParts.push('[imagem]');
+            }
+          }
+          const text = textParts.join('\n').trim();
+          if (text) last = { role: 'user', text: clip(text, MESSAGE_CHARS), at };
+        }
+        if (working) turn = 'working';
       }
     } else if (format === 'codex') {
       const payload = entry?.payload;
       if (entry?.type === 'turn_context' && payload) { if (typeof payload.model === 'string') model = payload.model; if (typeof payload.effort === 'string') effort = payload.effort; }
       else if (entry?.type === 'event_msg' && payload?.type === 'task_started') turn = 'working';
       else if (entry?.type === 'event_msg' && (payload?.type === 'task_complete' || payload?.type === 'turn_aborted')) turn = 'done';
+      else if (entry?.type === 'response_item' && payload) {
+        const at = Date.parse(entry.timestamp) || null;
+        if (payload.type === 'message' && (payload.role === 'user' || payload.role === 'assistant') && Array.isArray(payload.content)) {
+          const text = payload.content.map(part => typeof part?.text === 'string' ? part.text : '').join('\n').trim();
+          if (text && !(payload.role === 'user' && (text.startsWith('<') || text.startsWith('# AGENTS.md')))) {
+            last = { role: payload.role, text: clip(text, MESSAGE_CHARS), at };
+          }
+        } else if ((payload.type === 'function_call' || payload.type === 'custom_tool_call') && typeof payload.name === 'string') {
+          let input = payload.input ?? payload.arguments;
+          if (typeof input === 'string') { try { input = JSON.parse(input); } catch { input = { command: input }; } }
+          last = { role: 'tool', text: toolLine(payload.name, input), at };
+        }
+      }
     } else if (format === 'jcode') {
       const meta = entry?.meta;
       if (meta && typeof meta === 'object') {
@@ -236,19 +290,41 @@ export function transcriptSummary(format, lines) {
         if (typeof meta.title === 'string') title = meta.title;
       }
       for (const message of Array.isArray(entry?.append_messages) ? entry.append_messages : []) {
+        const at = Date.parse(message?.timestamp) || null;
         const parts = Array.isArray(message?.content) ? message.content : [];
         if (message.role === 'assistant') {
-          for (const part of parts) if (part?.type === 'tool_use' && part.id) pending.add(part.id);
-          turn = parts.some(part => part?.type === 'tool_use') ? 'working' : 'done';
+          let hasToolUse = false;
+          for (const part of parts) {
+            if (part?.type === 'tool_use') {
+              hasToolUse = true;
+              if (part.id) pending.add(part.id);
+              if (typeof part.name === 'string') last = { role: 'tool', text: toolLine(part.name, part.input), at };
+            } else if (part?.type === 'text' && typeof part.text === 'string') {
+              const text = part.text.replace(THINK_BLOCK_RE, '').trim();
+              if (text) last = { role: 'assistant', text: clip(text, MESSAGE_CHARS), at };
+            }
+          }
+          turn = hasToolUse ? 'working' : 'done';
         } else if (message.role === 'user') {
-          for (const part of parts) if (part?.type === 'tool_result') pending.delete(part.tool_use_id);
-          if (parts.some(part => part?.type === 'tool_result' || (part?.type === 'text' && !String(part.text || '').trimStart().startsWith('<')))) turn = 'working';
+          let working = false;
+          const textParts = [];
+          for (const part of parts) {
+            if (part?.type === 'tool_result') {
+              pending.delete(part.tool_use_id);
+              working = true;
+            } else if (part?.type === 'text') {
+              const str = String(part.text || '');
+              if (!str.trimStart().startsWith('<')) working = true;
+              if (typeof part.text === 'string' && part.text.trim() && !part.text.trimStart().startsWith('<')) textParts.push(part.text);
+            }
+          }
+          if (working) turn = 'working';
+          const text = textParts.join('\n').trim();
+          if (text) last = { role: 'user', text: clip(text, MESSAGE_CHARS), at };
         }
       }
     }
   }
-  const messages = (MESSAGE_PARSERS[format] || (() => []))(lines);
-  const last = messages.at(-1) || null;
   if (last?.at) lastAt = last.at;
   // The newest assistant text says what it is doing; a tool call after it is
   // the action in progress.
@@ -263,8 +339,9 @@ export function lastMessages(messages, limit = MESSAGE_LIMIT, maxBytes = TRANSCR
   for (let index = messages.length - 1; index >= 0 && kept.length < limit; index--) {
     bytes += Buffer.byteLength(messages[index].text) + 40;
     if (bytes > maxBytes && kept.length) break;
-    kept.unshift(messages[index]);
+    kept.push(messages[index]);
   }
+  kept.reverse();
   return { messages: kept, truncated: kept.length < messages.length };
 }
 
@@ -320,8 +397,8 @@ export function createAgents(options = {}) {
       const map = new Map();
       for (const line of String(text).trim().split('\n')) {
         const [name, pid] = line.split('\t');
-        const match = /^ponte_([a-f0-9]{24})$/.exec(name || '');
-        if (match && /^\d+$/.test(pid || '')) map.set(Number(pid), match[1]);
+        const match = PONTE_SESSION_RE.exec(name || '');
+        if (match && DIGITS_RE.test(pid || '')) map.set(Number(pid), match[1]);
       }
       return map;
     } catch { return new Map(); }
@@ -433,7 +510,7 @@ export function createAgents(options = {}) {
     const ids = {};
     try {
       for (const entry of (await readFile(path.join(procRoot, String(pid), 'environ'), 'utf8')).split('\0')) {
-        const match = /^MAESTRI_(WORKSPACE|TERMINAL)_ID=([0-9a-f-]{36})$/i.exec(entry);
+        const match = MAESTRI_ENV_RE.exec(entry);
         if (match && UUID.test(match[2])) ids[match[1].toLowerCase()] = match[2].toLowerCase();
       }
     } catch { return null; }
@@ -464,8 +541,8 @@ export function createAgents(options = {}) {
       if (head) {
         try {
           const text = (await smallFile(head, 4096)).trim();
-          const ref = /^ref: refs\/heads\/(.+)$/.exec(text);
-          branch = ref ? ref[1].slice(0, 120) : /^[0-9a-f]{7,64}$/.test(text) ? text.slice(0, 8) : null;
+          const ref = GIT_REF_RE.exec(text);
+          branch = ref ? ref[1].slice(0, 120) : GIT_SHA_RE.test(text) ? text.slice(0, 8) : null;
         } catch {}
         break;
       }
@@ -571,7 +648,7 @@ export function createAgents(options = {}) {
     const started = performance.now();
     const scanAt = now();
     const bootAt = await boot();
-    const names = (await readdir(procRoot)).filter(name => /^\d+$/.test(name));
+    const names = (await readdir(procRoot)).filter(name => DIGITS_RE.test(name));
     const procs = new Map();
     await Promise.all(names.map(async name => {
       try { const stat = parseStat(await readFile(path.join(procRoot, name, 'stat'), 'utf8')); if (stat) procs.set(stat.pid, stat); } catch {}
@@ -584,13 +661,15 @@ export function createAgents(options = {}) {
     for (const proc of procs.values()) { if (!children.has(proc.ppid)) children.set(proc.ppid, []); children.get(proc.ppid).push(proc.pid); }
     const toMs = start => bootAt ? Math.round(bootAt + start * 1000 / ticksPerSecond) : null;
 
-    const candidates = [];
+    const interestingProcs = [];
     for (const proc of procs.values()) {
-      if (!AGENT_NAMES.has(proc.comm) && !WRAPPERS.has(proc.comm) && !proc.comm.startsWith('jcode')) continue;
+      if (AGENT_NAMES.has(proc.comm) || WRAPPERS.has(proc.comm) || proc.comm.startsWith('jcode')) interestingProcs.push(proc);
+    }
+    const candidates = (await Promise.all(interestingProcs.map(async proc => {
       const argv = await argvOf(proc.pid);
       const kind = agentKind(proc.comm, argv);
-      if (kind) candidates.push({ ...proc, kind, argv, server: agentServer(argv) });
-    }
+      return kind ? { ...proc, kind, argv, server: agentServer(argv) } : null;
+    }))).filter(Boolean);
     const agentPids = new Set(candidates.map(item => item.pid));
     // An agent started by another agent (a wrapper, a sub-agent, a server's
     // helper) belongs to it; a shared server is nobody's terminal.
@@ -771,7 +850,8 @@ export function createAgents(options = {}) {
       });
     }
     for (const key of cpu.keys()) if (!seen.has(key)) { cpu.delete(key); codexFiles.delete(key); }
-    for (const key of privateInfo.keys()) if (!items.some(item => item.id === key)) privateInfo.delete(key);
+    const itemIds = new Set(items.map(item => item.id));
+    for (const key of privateInfo.keys()) if (!itemIds.has(key)) privateInfo.delete(key);
     for (const key of summaries.keys()) if (!summarized.has(key)) summaries.delete(key);
     const liveFiles = new Set([...privateInfo.values()].flatMap(info => [info.transcript,info.snapshot]).filter(Boolean));
     for (const key of fileTails.keys()) if (!liveFiles.has(key)) fileTails.delete(key);
@@ -841,8 +921,16 @@ export function createAgents(options = {}) {
   function transcriptDelta(base, view, prior) {
     let overlap = 0;
     if (prior) {
-      for (let n = Math.min(prior.messages.length,view.messages.length); n > 0; n--) {
-        if (JSON.stringify(prior.messages.slice(-n)) === JSON.stringify(view.messages.slice(0,n))) { overlap = n; break; }
+      const pm = prior.messages, vm = view.messages;
+      const maxOverlap = Math.min(pm.length, vm.length);
+      for (let n = maxOverlap; n > 0; n--) {
+        const offset = pm.length - n;
+        let match = true;
+        for (let i = 0; i < n; i++) {
+          const a = pm[offset + i], b = vm[i];
+          if (a.role !== b.role || a.text !== b.text || a.at !== b.at) { match = false; break; }
+        }
+        if (match) { overlap = n; break; }
       }
     }
     const reset = !prior || (prior.messages.length > 0 && overlap === 0);

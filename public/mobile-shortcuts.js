@@ -166,8 +166,8 @@
       const where = target?.();
       const actions = PRESET_ACTIONS.map(action =>
         `<button type="button" class="shortcut-item shortcut-action" data-preset="${escape(action.id)}"${where ? '' : ' disabled'}><span>${escape(action.label)}</span><kbd>${escape(where ? where.name : 'sem máquina')}</kbd></button>`).join('');
-      const mods = MODIFIERS.map(name => `<button type="button" class="shortcut-mod" data-mod="${name}" aria-pressed="${draft.has(name)}">${name}</button>`).join('');
-      const keys = KEYS.map(key => `<option value="${key}">${escape(KEY_LABELS[key] || key)}</option>`).join('');
+      const mods = MODIFIERS.map(name => `<button type="button" class="shortcut-mod" data-mod="${escape(name)}" aria-pressed="${draft.has(name)}">${escape(name)}</button>`).join('');
+      const keys = KEYS.map(key => `<option value="${escape(key)}">${escape(KEY_LABELS[key] || key)}</option>`).join('');
       host.innerHTML =
         `<button type="button" class="shortcut-super" data-shortcut-super aria-label="Atalhos" aria-expanded="${!!open}" aria-controls="shortcut-palette"><span class="shortcut-glyph" aria-hidden="true">⌘</span> <span>Atalhos</span></button>` +
         `<div id="shortcut-palette" class="shortcut-palette" role="dialog" aria-label="Atalhos do sistema"${open ? '' : ' hidden'}>` +

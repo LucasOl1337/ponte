@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import { readFile } from 'node:fs/promises';
 import { makeDocument, makeWindow } from './helpers/dom.mjs';
+import { runAppWithModules } from './helpers/app-scripts.mjs';
 
 // The page side of the native agent alerts, against a fake PonteNative.
 // Synthetic agents, ids and token only.
@@ -49,7 +50,7 @@ function harness({ bridge = null, stored = {}, items = [sample('p-30-1', 'workin
       return ok(state);
     },
   });
-  vm.runInContext(runtime, context); vm.runInContext(app, context);
+  vm.runInContext(runtime, context); runAppWithModules(context, app);
   const run = source => vm.runInContext(source, context);
   return { document, saved, run, el: selector => document.querySelector(selector), i18n: window.PonteI18n, emit: (type, detail) => run(`window.dispatchEvent(new CustomEvent(${JSON.stringify(type)},{detail:${JSON.stringify(detail)}}))`) };
 }

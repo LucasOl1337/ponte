@@ -1,7 +1,7 @@
 """Shared state for the Ponte lab fakes. Every fake binary appends what it was
 asked to do to events.jsonl and keeps a tiny state.json (cursor, typed text)
 so the synthetic monitor can show the result of each phone gesture."""
-import json, os, sys, time, fcntl
+import json, logging, os, sys, time, fcntl
 
 LAB = os.environ.get('PONTE_LAB_DIR') or os.path.join(os.getcwd(), '.work', 'lab')
 STATE = os.path.join(LAB, 'state.json')
@@ -70,7 +70,8 @@ def targets():
         try:
             x, y, w, h = (int(v) for v in extra.split(','))
             found.append(('E', 'button', (x, y, w, h)))
-        except ValueError: pass
+        except ValueError as error:
+            logging.getLogger(__name__).debug('invalid PONTE_LAB_TARGET_D %r: %s', extra, error)
     return found
 
 def target_at(x, y):

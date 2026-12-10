@@ -4,6 +4,7 @@ The app (desktop/rd_app.py) draws this; tests drive it with fakes. Nothing
 here talks to the local compositor except LocalWindow, which only reads.
 """
 import json
+import logging
 import os
 from pathlib import Path
 import re
@@ -16,6 +17,7 @@ import time
 from desktop import rd
 from desktop import rd_remote
 
+logger = logging.getLogger(__name__)
 REMOTE_SOURCE = Path(rd_remote.__file__).read_text()
 COMPUTER_KINDS = ('pc', 'notebook')
 
@@ -202,8 +204,8 @@ def save_prefs(prefs, path=None):
         temporary.write_text(json.dumps(prefs, indent=2, ensure_ascii=False))
         os.chmod(temporary, 0o600)
         temporary.replace(path)
-    except OSError:
-        pass
+    except OSError as error:
+        logger.debug('failed to save rd prefs to %s: %s', path, error)
 
 
 # ---- Remote channel -------------------------------------------------------
@@ -249,8 +251,8 @@ class Channel:
             detail = ''
             try:
                 detail = rd.clean_label(self.process.stderr.read()[-600:])
-            except (OSError, ValueError, TypeError):
-                pass
+            except (OSError, ValueError, TypeError) as error:
+                logger.debug('could not read remote channel stderr: %s', error)
             self.on_close(self.process.returncode, detail)
 
     def workspace(self, ident, monitor=None):
@@ -268,8 +270,8 @@ class Channel:
             try:
                 if self.process.stdin:
                     self.process.stdin.close()
-            except OSError:
-                pass
+            except OSError as error:
+                logger.debug('failed closing remote channel stdin: %s', error)
         try:
             self.process.wait(timeout=2)
         except subprocess.TimeoutExpired:
@@ -349,13 +351,13 @@ class Gliff:
                 log.seek(0, os.SEEK_END)
                 log.seek(max(0, log.tell() - 2000))
                 detail = rd.clean_label(log.read().decode('utf-8', errors='replace'))
-            except OSError:
-                pass
+            except OSError as error:
+                logger.debug('could not read gliff stderr log: %s', error)
         log.close()
         try:
             directory.cleanup()
-        except OSError:
-            pass
+        except OSError as error:
+            logger.debug('could not clean up temporary gliff dir: %s', error)
         with self.lock:
             current = generation == self.generation
             if current:

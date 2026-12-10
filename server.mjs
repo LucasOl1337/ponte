@@ -46,6 +46,22 @@ const inside = (root, child) => child === root || child.startsWith(`${root}${pat
 const compressible = new Set(['.html', '.css', '.js', '.json', '.webmanifest', '.svg']);
 const gzipAsync = promisify(gzip), brotliAsync = promisify(brotliCompress);
 const MAX_CACHED_STATIC = 4 * 1024 * 1024;
+// Modular frontend files concatenated ahead of public/app.js when serving /app.js.
+// Keeps source modular in public/app/*.js while staying 100% compatible with installed
+// Android APKs (<= 0.1.0-alpha.55) whose LoopbackProxy only allowlists /app.js.
+export const APP_BUNDLE_MODULES = Object.freeze([
+  '/app/screen-stream.js',
+  '/app/ansi.js',
+  '/app/keybar.js',
+  '/app/mesh-fleet.js',
+  '/app/state-view.js',
+  '/app/live-stream.js',
+  '/app/screen-input.js',
+  '/app/agents-ui.js',
+  '/app/terminals-ui.js',
+  '/app/media-ui.js',
+  '/app/dev-ui.js',
+]);
 function acceptedEncoding(header) {
   const offered = new Map();
   for (const part of String(header || '').toLowerCase().split(',')) {
@@ -380,20 +396,13 @@ export async function createApp(options = {}) {
   }
 
   const staticCache = new Map();
-  async function staticEntry(file, extension) {
-    const info = await lstat(file);
-    if (!info.isFile()) throw new ApiError(404, 'FILE_NOT_FOUND');
-    const cached = staticCache.get(file);
-    if (cached && cached.key === `${info.ino}:${info.size}:${info.mtimeMs}:${info.ctimeMs}`) return cached;
-    if (info.size > MAX_CACHED_STATIC) return null;
-    const handle = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW);
-    let entry;
-    try {
-      const opened = await handle.stat();
-      const body = await handle.readFile();
-      entry = { key: `${opened.ino}:${opened.size}:${opened.mtimeMs}:${opened.ctimeMs}`, body, encoded: {},
-        etag: `W/"${createHash('sha256').update(body).digest('base64url').slice(0, 27)}"` };
-    } finally { await handle.close(); }
+  async function compressStaticEntry(key, body, extension) {
+    const entry = {
+      key,
+      body,
+      encoded: {},
+      etag: `W/"${createHash('sha256').update(body).digest('base64url').slice(0, 27)}"`,
+    };
     if (compressible.has(extension) && entry.body.length >= 1024) {
       const [gzipped, brotli] = await Promise.all([
         gzipAsync(entry.body, { level: 9 }),
@@ -402,7 +411,72 @@ export async function createApp(options = {}) {
       if (gzipped.length < entry.body.length) entry.encoded.gzip = gzipped;
       if (brotli.length < entry.body.length) entry.encoded.br = brotli;
     }
+    return entry;
+  }
+
+  async function staticEntry(file, extension) {
+    const info = await lstat(file);
+    if (!info.isFile()) throw new ApiError(404, 'FILE_NOT_FOUND');
+    const cached = staticCache.get(file);
+    if (cached && cached.key === `${info.ino}:${info.size}:${info.mtimeMs}:${info.ctimeMs}`) return cached;
+    if (info.size > MAX_CACHED_STATIC) return null;
+    const handle = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW);
+    let key;
+    let body;
+    try {
+      const opened = await handle.stat();
+      body = await handle.readFile();
+      key = `${opened.ino}:${opened.size}:${opened.mtimeMs}:${opened.ctimeMs}`;
+    } finally { await handle.close(); }
+    const entry = await compressStaticEntry(key, body, extension);
     staticCache.set(file, entry);
+    return entry;
+  }
+
+  async function appBundleEntry(publicActual, appFile) {
+    let hasModulesDir = false;
+    try {
+      const dirInfo = await lstat(path.join(publicDir, 'app'));
+      hasModulesDir = dirInfo.isDirectory();
+    } catch {}
+    if (!hasModulesDir) return staticEntry(appFile, '.js');
+
+    const files = [];
+    for (const modPath of APP_BUNDLE_MODULES) {
+      let actual;
+      try { actual = await realpath(path.join(publicDir, modPath.slice(1))); } catch { throw new ApiError(404, 'FILE_NOT_FOUND'); }
+      if (!inside(publicActual, actual)) throw new ApiError(404, 'FILE_NOT_FOUND');
+      files.push(actual);
+    }
+    files.push(appFile);
+
+    const stats = await Promise.all(files.map(async file => {
+      const info = await lstat(file);
+      if (!info.isFile()) throw new ApiError(404, 'FILE_NOT_FOUND');
+      return `${info.ino}:${info.size}:${info.mtimeMs}:${info.ctimeMs}`;
+    }));
+    const cacheId = `bundle:${appFile}`;
+    const compositeKey = stats.join('|');
+    const cached = staticCache.get(cacheId);
+    if (cached && cached.key === compositeKey) return cached;
+
+    const openedKeys = [];
+    const chunks = [];
+    let totalSize = 0;
+    for (let i = 0; i < files.length; i++) {
+      const handle = await open(files[i], constants.O_RDONLY | constants.O_NOFOLLOW);
+      try {
+        const opened = await handle.stat();
+        if (!opened.isFile()) throw new ApiError(404, 'FILE_NOT_FOUND');
+        totalSize += opened.size;
+        if (totalSize > MAX_CACHED_STATIC) return null;
+        openedKeys.push(`${opened.ino}:${opened.size}:${opened.mtimeMs}:${opened.ctimeMs}`);
+        if (i > 0) chunks.push(Buffer.from('\n'));
+        chunks.push(await handle.readFile());
+      } finally { await handle.close(); }
+    }
+    const entry = await compressStaticEntry(openedKeys.join('|'), Buffer.concat(chunks), '.js');
+    staticCache.set(cacheId, entry);
     return entry;
   }
 
@@ -415,7 +489,9 @@ export async function createApp(options = {}) {
     const publicActual = await realpath(publicDir);
     if (!inside(publicActual, actual)) throw new ApiError(404, 'FILE_NOT_FOUND');
     const extension = path.extname(relative);
-    const entry = await staticEntry(actual, extension);
+    const entry = relative === 'app.js'
+      ? await appBundleEntry(publicActual, actual)
+      : await staticEntry(actual, extension);
     if (!entry) {
       if (req.method === 'HEAD') { res.writeHead(200, { 'Content-Type': staticTypes[extension], 'Content-Length': (await lstat(actual)).size, 'Cache-Control': 'no-store' }); res.end(); return; }
       await serveFile(res, actual, staticTypes[extension]); return;

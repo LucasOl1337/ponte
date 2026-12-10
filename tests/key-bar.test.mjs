@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import { readFile } from 'node:fs/promises';
 import { makeDocument, makeWindow } from './helpers/dom.mjs';
+import { runAppWithModules } from './helpers/app-scripts.mjs';
 import { DESKTOP_KEYS } from '../backend/desktop.mjs';
 import { TERMINAL_KEYS } from '../backend/terminals.mjs';
 import { COMMANDS } from '../bin/ctl-catalog.mjs';
@@ -37,7 +38,7 @@ function harness({ sessions = [claude, shell], screen = () => PROMPT, stored = {
       return ok({ ok: true });
     },
   });
-  vm.runInContext(runtime, context); vm.runInContext(app, context);
+  vm.runInContext(runtime, context); runAppWithModules(context, app);
   // The test DOM has no descendant combinator: 'a b c' is resolved step by step.
   const el = selector => selector.split(/\s+(?![^\[]*\])/).reduce((root, part) => root && root.querySelector(part), document);
   return { document, calls, saved, el, run: source => vm.runInContext(source, context),

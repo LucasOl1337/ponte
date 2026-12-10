@@ -11,6 +11,7 @@ import { createApp } from '../server.mjs';
 import { createAiSuggester, validateGatewayResponse, DEFAULT_AI_URL } from '../backend/ai-suggest.mjs';
 import { getVitrine, resolveSupportUrl, VITRINE_PROJECTS, VITRINE_REF } from '../backend/vitrine.mjs';
 import { makeDocument, makeWindow } from './helpers/dom.mjs';
+import { runAppWithModules } from './helpers/app-scripts.mjs';
 
 const execFileAsync = promisify(execFile);
 const projectRoot = path.resolve(new URL('..', import.meta.url).pathname);
@@ -307,7 +308,7 @@ test('Frontend UI never auto-executes AI suggestions, requires explicit confirm,
   });
   vm.runInContext(vitrineJs, context);
   vm.runInContext(i18nJs, context);
-  vm.runInContext(appJs, context);
+  runAppWithModules(context, appJs);
   const flush = async () => { for (let i = 0; i < 12; i++) await Promise.resolve(); };
   await flush();
 

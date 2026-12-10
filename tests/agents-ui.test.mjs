@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import { readFile } from 'node:fs/promises';
 import { makeDocument, makeWindow } from './helpers/dom.mjs';
+import { runAppWithModules } from './helpers/app-scripts.mjs';
 
 const read = name => readFile(new URL(`../public/${name}`, import.meta.url), 'utf8');
 const [html, runtime, app] = await Promise.all(['index.html', 'i18n.js', 'app.js'].map(read));
@@ -33,7 +34,7 @@ function harness(respond, { navigator: extra = {}, storage = null, stored = {} }
     setTimeout: () => 1, clearTimeout() {}, setInterval: () => 1, clearInterval() {},
     fetch: async (path, options = {}) => { calls.push({ path, options }); const value = await respond(path, options); return value || { ok: true, json: async () => state }; },
   });
-  vm.runInContext(runtime, context); vm.runInContext(app, context);
+  vm.runInContext(runtime, context); runAppWithModules(context, app);
   return { document, calls, el: selector => document.querySelector(selector), run: source => vm.runInContext(source, context), i18n: window.PonteI18n };
 }
 const flush = async () => { for (let i = 0; i < 16; i++) await Promise.resolve(); };
